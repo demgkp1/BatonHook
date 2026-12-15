@@ -339,9 +339,11 @@ try {
     assert.equal(decision(hook('guard-write-file.mjs', payload, 'spoofed-write')), 'deny');
   });
   await test('timed-out session update does not run unlocked; retry preserves both increments', async () => {
+    const prevLockTimeout = process.env.PRO_LOCK_TIMEOUT_MS;
+    process.env.PRO_LOCK_TIMEOUT_MS = '1200';
     updateSession('lock-demo', (s) => { s.counter = 0; });
     const code = `import {updateSession} from ${JSON.stringify(libUrl)}; updateSession('lock-demo', s => { process.stdout.write('locked'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2500); s.counter += 1; });`;
-    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, PRO_LOCK_TIMEOUT_MS: '1200' }, stdio: ['ignore', 'pipe', 'inherit'] });
     const exited = new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('exit', (code) => code === 0 ? resolve() : reject(new Error(`worker exited ${code}`)));
@@ -355,7 +357,11 @@ try {
       assert.equal(readSession('lock-demo').counter, 1);
       assert(updateSession('lock-demo', (s) => { s.counter += 1; }));
       assert.equal(readSession('lock-demo').counter, 2);
-    } finally { if (child.exitCode === null) { child.kill(); await exited.catch(() => {}); } }
+    } finally {
+      if (prevLockTimeout === undefined) delete process.env.PRO_LOCK_TIMEOUT_MS;
+      else process.env.PRO_LOCK_TIMEOUT_MS = prevLockTimeout;
+      if (child.exitCode === null) { child.kill(); await exited.catch(() => {}); }
+    }
   });
   await test('session persistence failure is reported and temporary state is cleaned up', () => {
     assert(updateSession('unwritable', (s) => { s.counter = 0; }));

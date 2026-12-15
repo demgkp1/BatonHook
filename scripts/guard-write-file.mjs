@@ -226,12 +226,12 @@ function decide() {
     return ALLOW;
   };
 
-  /* S1: protected state files (mode.json, bypass-turn.json) cannot be modified */
+  /* S1: protected state files (mode.json, bypass-turn.json, fanout-settings.json) cannot be modified */
   if (files.some((target) => isProtectedStateFile(target))) {
     return finish({
       deny: true,
       rule: 'protected-config',
-      reason: '【安全拦截】禁止通过工具修改受保护的状态配置文件（mode.json / bypass-turn.json）。',
+      reason: '【安全拦截】禁止通过工具修改受保护的状态配置文件（mode.json / bypass-turn.json / fanout-settings.json）。',
     });
   }
 

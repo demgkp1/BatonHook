@@ -60,7 +60,13 @@ export const PLUGIN_VERSION = (() => {
  */
 const ownedLocks = new Map();
 
-export function acquireLock(lockFile, timeoutMs = 4000) {
+export function defaultLockTimeoutMs() {
+  const raw = String(process.env.PRO_LOCK_TIMEOUT_MS || '').trim();
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 4000;
+}
+
+export function acquireLock(lockFile, timeoutMs = defaultLockTimeoutMs()) {
   const start = Date.now();
   const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
   const spinWait = () => Atomics.wait(sleepBuffer, 0, 0, 12 + Math.floor(Math.random() * 13));
@@ -194,7 +200,7 @@ function isRecentSpawn(spawn, now) {
 export function markSubagentSpawn(parentConvId) {
   try {
     ensureStateDir();
-    const locked = acquireLock(SPAWN_LOCK, 2000);
+    const locked = acquireLock(SPAWN_LOCK);
     if (!locked) return false;
     try {
       const now = Date.now();
@@ -235,7 +241,7 @@ export function checkAndClaimSubagent(convId, verifiedParentId) {
   if (!verifiedParentId || verifiedParentId === convId) return null;
   try {
     ensureStateDir();
-    const locked = acquireLock(SPAWN_LOCK, 2000);
+    const locked = acquireLock(SPAWN_LOCK);
     if (!locked) return null;
     try {
       if (!fs.existsSync(SPAWN_FILE)) return null;
@@ -278,7 +284,7 @@ function recoverSubagentParent(convId) {
   if (!convId || convId === 'unknown') return '';
   try {
     ensureStateDir();
-    if (!acquireLock(SPAWN_LOCK, 2000)) return '';
+    if (!acquireLock(SPAWN_LOCK)) return '';
     try {
       const pool = JSON.parse(fs.readFileSync(SPAWN_FILE, 'utf8'));
       if (!Array.isArray(pool?.spawns)) {
@@ -2449,7 +2455,7 @@ export function readSession(conversationId) {
 export function updateSession(convId, mutatorFn) {
   const lockFile = sessionLockFile(convId);
   ensureStateDir();
-  const locked = acquireLock(lockFile, 2000);
+  const locked = acquireLock(lockFile);
   // Never run a mutator against an unlocked snapshot. Callers can retry a
   // rejected update instead of silently overwriting another process's work.
   if (!locked) return null;

@@ -18,6 +18,7 @@
 import path from 'node:path';
 import {
   ALLOW,
+  DEFAULT_FANOUT_SAFETY_CAP,
   adapterFor,
   basenameOf,
   currentMode,
@@ -257,9 +258,11 @@ function decide() {
       }
       // Tier-aware limits when a tier was resolved for this session;
       // sessions without one keep the exact legacy numbers.
-      const limits = state.taskTier ? tierLimits(state.taskTier, strategy) : null;
+      const limits = state.taskTier ? tierLimits(state.taskTier, strategy, state.fanoutCap) : null;
       const effBase = limits ? limits.directRead : baseReads;
-      const auditCap = limits ? limits.auditCap : 10;
+      const auditCap = limits
+        ? limits.auditCap
+        : Math.max(10, (Number(state.fanoutCap) || DEFAULT_FANOUT_SAFETY_CAP) * 2);
       if (state.strategy !== strategy) {
         state.maxReadsAllowed = state.phase === 'audit'
           ? Math.max(effBase, state.maxReadsAllowed || effBase) : effBase;
