@@ -30,7 +30,7 @@
 ┌────────────────────────────────────────┐
 │         Pro 主控架构师 (旗舰模型)       │
 │  - 核心架构与标杆实现 (≤2 个文件)       │
-│  - 同轮并发扇出子代理 (≤5 个)           │
+│  - 按模块自主并发扇出 (硬顶 ≤10)        │
 └───────────────────┬────────────────────┘
                     │ invoke_subagent / define_subagent
                     ▼
@@ -198,15 +198,17 @@ node scripts/install.mjs
 
 每轮按 `TIER_TABLE` 分配配额（`M` 与标准基线一致；`flash-main-relaxed` 会将直读与直改配额乘以 `2`）：
 
-| 档位 | 直读上限 | 直改上限 | 标杆上限 | 同轮并发扇出 | 每轮批次数 | Audit 额度上限 |
+| 档位 | 直读上限 | 直改上限 | 标杆上限 | 同轮并发扇出 | 每轮批次数 | Audit 额度上限（基线） |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S** | **2** | **1** | **1** | `<=2` | **1** | **6** |
-| **M** | **3** | **2** | **2** | `<=5` | **1** | **10** |
-| **L** | **5** | **3** | **2** | `<=5` | **2** | **14** |
-| **XL** | **8** | **4** | **2** | `<=5` | **3** | **20** |
+| **S** | **2** | **1** | **1** | `<=10` | **1** | **6**（`>= fanout*2`） |
+| **M** | **3** | **2** | **2** | `<=10` | **1** | **10**（`>= fanout*2`） |
+| **L** | **5** | **3** | **2** | `<=10` | **2** | **14**（`>= fanout*2`） |
+| **XL** | **8** | **4** | **2** | `<=10` | **3** | **20**（`>= fanout*2`） |
 
+- **单批并发上限策略**：不再按 `S/M/L/XL` 静态卡死 `2` 或 `5`，默认由「主控模型按独立模块自主决策并发数 + 安全硬顶 `10`」，鼓励按独立模块合理拆单、避免为微小改动细碎拆单。侧边栏面板（`fanout-settings.json`，与 `mode.json`、`bypass-turn.json` 同受 S1 物理保护）可配置为 `自动 (≤10)` 或固定 `5 / 8 / 10 / 12 / 16`，亦可通过环境变量 `PRO_MAX_FANOUT` 覆盖。
+- **动态 Audit 上限（`auditCap`）**：实际 `auditCap = max(档位基线, fanoutCap * 2)`（默认安全硬顶 `10` 下为 **20**）。
 - **判定优先级**：用户输入 `[SCALE=S|M|L|XL]` → `PRO_TASK_TIER` 环境变量 → 面板 `task-tier.json`（默认 `auto`）→ 确定性启发式判定（依据提及/改动文件数与规模关键词；设置 `PRO_TIER_AUTO=0` 时启发式固定为 `M`）。
-- **轮内升档规则**：显式指定档位（`[SCALE=X]`、`PRO_TASK_TIER` 或面板非 `auto` 设置）不会自动升档；启发式档位在触发读写上限时，每轮最多自动升一档（`S` → `M` → `L` → `XL`）。
+- **轮内升档规则**：显式指定档位（`[SCALE=X]`、`PRO_TASK_TIER` 或面板非 `auto` 设置）不会自动升档；`auto` / 启发式档位在触发读写上限或派单批次上限时，每轮最多自动升一档（`S` → `M` → `L` → `XL`）。
 
 ### 物理守门矩阵
 
@@ -214,7 +216,7 @@ node scripts/install.mjs
 | :--- | :--- | :--- |
 | **角色初始化与状态卡** | `SessionStart` | 主会话启动时单次注入全场景规则（子代理自动跳过）；通过 `renderInfo` 渲染零 Token 消耗的 UI 状态卡片。 |
 | **Worker 模型路由** | `PreToolUse` (`invoke_subagent`) | 按角色应用 AGY 有效档位（`inherit`、`flash_lite`、`flash`、`pro`）。内置默认策略在 Hydrogen 主会话使用 `inherit`，其余使用 `flash`；`flash_lite` 只在显式指定时使用。原生 Orchestrator 保留宿主路由；`pro` 仍须用户原话授权（`[FORCE-PRO]`）。 |
-| **Audit 动态切片额度** | `PreToolUse` (`read_file`, `view_file`) | 每次放行 `self` 派单增加 **+2** 切片抽检额度（上限 **10**）。明确起止行号且 ≤80 行时优先消耗额度，支持连续抽检多个子代理改动文件；新用户轮次清零。 |
+| **Audit 动态切片额度** | `PreToolUse` (`read_file`, `view_file`) | 每次放行 `self` 派单增加 **+2** 切片抽检额度（上限为动态 `auditCap = max(档位基线, fanoutCap * 2)`，默认安全硬顶 `10` 下为 **20**）。明确起止行号且 ≤80 行时优先消耗额度，支持连续抽检多个子代理改动文件；新用户轮次清零。 |
 | **切片防泄洪与多文件拦截** | `PreToolUse` (`read_file`, `view_file`) | 未切片的 300–800 行代码自动收窄至 `[1, 150]`；>800 行代码或 >400 行文档直接拦截。拦截 Minified 单行压缩文件（>40KB 且平均行长 >4KB）。依赖库与 Artifact 路径豁免。 |
 | **同批次文件互斥锁** | `PreToolUse`（`write_file`, `edit_file`, `apply_patch`） | 在父 Session 的 `batchFileClaims` 中原子检查并认领归一化目标路径。同一子代理可重试，跨子代理冲突直接拒绝；新批次或新 Audit ID 释放认领。 |
 | **防递归与防轮询** | `PreToolUse` (`invoke_subagent`, `define_subagent`, `manage_subagents`) | 严禁子代理嵌套派单，拦截 `manage_subagents(Action="list")` 轮询（放行 `Action="kill"`）；基于父会话元数据与转录证据识别身份。 |
@@ -225,11 +227,12 @@ node scripts/install.mjs
 
 ### 运行模式与环境变量
 
-可在 `.state/mode.json` 中配置 `{ "mode": "enforce" | "shadow" | "off" }`（受物理守门保护，严禁代理修改），或设置环境变量：
+可在 `.state/mode.json` 中配置 `{ "mode": "enforce" | "shadow" | "off" }`（`mode.json`、`bypass-turn.json` 与 `fanout-settings.json` 均受 S1 物理守门保护，严禁代理修改），或设置环境变量：
 
 - `PRO_MODE`：`enforce`（默认）、`shadow`（仅记录决策不拦截）、`off`（完全旁路）。
 - `PRO_TASK_TIER`：显式指定任务规模档位（`S`、`M`、`L` 或 `XL`），优先于面板与启发式判定（可被轮次内的 `[SCALE=X]` 覆盖）。
 - `PRO_TIER_AUTO=0`：关闭启发式规模推断，未显式指定时固定按 `M` 档执行。
+- `PRO_MAX_FANOUT`：覆盖单批并发扇出上限（`auto` 表示模型自主决策且安全硬顶 `10`，或固定 `1`–`16`；优先级高于面板 `fanout-settings.json`）。
 - `PRO_NO_UPDATE_CHECK=1`：禁用后台 GitHub Release 更新检测。
 - `PRO_THRASH_LIMIT=3`：子代理连续相同命令触发熔断的阈值（最低 `2`）。
 - `PRO_NATIVE_ORCHESTRATOR=1`：强制启用 `Lite Guard Mode`。

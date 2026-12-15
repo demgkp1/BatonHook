@@ -30,7 +30,7 @@ Relying solely on a flagship model in long-running sessions causes two bottlenec
 ┌────────────────────────────────────────┐
 │        Pro Lead Architect (Flagship)   │
 │  - Core architecture & benchmark (≤2)  │
-│  - Same-turn concurrent fan-out (≤5)   │
+│  - Model-driven fan-out (cap ≤10)      │
 └───────────────────┬────────────────────┘
                     │ invoke_subagent / define_subagent
                     ▼
@@ -198,15 +198,17 @@ node scripts/install.mjs
 
 Quotas scale per user turn according to `TIER_TABLE` (`M` matches the standard baseline; `flash-main-relaxed` multiplies `directRead` and `directWrite` by `2`):
 
-| Tier | Direct Read | Direct Write | Benchmark | Concurrent Fan-out | Batches / Turn | Audit Cap |
+| Tier | Direct Read | Direct Write | Benchmark | Concurrent Fan-out | Batches / Turn | Audit Cap (Baseline) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S** | **2** | **1** | **1** | `<=2` | **1** | **6** |
-| **M** | **3** | **2** | **2** | `<=5` | **1** | **10** |
-| **L** | **5** | **3** | **2** | `<=5` | **2** | **14** |
-| **XL** | **8** | **4** | **2** | `<=5` | **3** | **20** |
+| **S** | **2** | **1** | **1** | `<=10` | **1** | **6** (`>= fanout*2`) |
+| **M** | **3** | **2** | **2** | `<=10` | **1** | **10** (`>= fanout*2`) |
+| **L** | **5** | **3** | **2** | `<=10` | **2** | **14** (`>= fanout*2`) |
+| **XL** | **8** | **4** | **2** | `<=10` | **3** | **20** (`>= fanout*2`) |
 
+- **Single-Batch Fan-out Policy**: Rather than statically capping tiers at `2` or `5`, concurrency defaults to **model-driven per independent module with a safety cap of `10`** (avoiding micro-splitting trivial edits). Configure in the side panel (`fanout-settings.json`, S1 write-protected alongside `mode.json` and `bypass-turn.json`) as `auto (<=10)` or fixed `5` / `8` / `10` / `12` / `16`, or override via `PRO_MAX_FANOUT`.
+- **Dynamic `auditCap`**: Effective `auditCap` is `max(tier_auditCap, fanoutCap * 2)` (e.g., `20` under the default safety cap `10`).
 - **Precedence**: `[SCALE=S|M|L|XL]` in the user's turn prompt → `PRO_TASK_TIER` environment variable → panel `task-tier.json` (`auto` by default) → deterministic heuristic (based on mentioned/changed file count and scope keywords; `PRO_TIER_AUTO=0` pins heuristic resolution to `M`).
-- **Auto-Escalation**: Explicit tiers (`[SCALE=X]`, `PRO_TASK_TIER`, or a non-`auto` panel setting) never auto-escalate; heuristic tiers escalate by one step at most once per turn (`S` → `M` → `L` → `XL`) upon hitting a read/write cap.
+- **Auto-Escalation**: Explicit tiers (`[SCALE=X]`, `PRO_TASK_TIER`, or a non-`auto` panel setting) never auto-escalate; `auto` / heuristic tiers escalate by one step at most once per turn (`S` → `M` → `L` → `XL`) upon hitting a read/write or batch-count cap.
 
 ### Physical Guard Matrix
 
@@ -214,7 +216,7 @@ Quotas scale per user turn according to `TIER_TABLE` (`M` matches the standard b
 | :--- | :--- | :--- |
 | **Role & Card Setup** | `SessionStart` | Injects rules once per main session (skipped for subagents); emits zero-token UI status card via `renderInfo`. |
 | **Worker Model Routing** | `PreToolUse` (`invoke_subagent`) | Applies the effective AGY tier per role (`inherit`, `flash_lite`, `flash`, `pro`). The built-in default is `inherit` for Hydrogen main sessions and `flash` otherwise; `flash_lite` is opt-in only. Native Orchestrator keeps host routing; `pro` still requires authorization from the user's own message (`[FORCE-PRO]`). |
-| **Audit Dynamic Slice Budget** | `PreToolUse` (`read_file`, `view_file`) | Each `self` dispatch grants **+2** slice audit credits (capped at **10**). Explicit line ranges ≤80 lines consume audit credits first, allowing Pro to verify multiple worker-edited files without hitting the normal read quota; resets on a new user turn. |
+| **Audit Dynamic Slice Budget** | `PreToolUse` (`read_file`, `view_file`) | Each `self` dispatch grants **+2** slice audit credits (capped at dynamic `auditCap` = `max(tier_auditCap, fanoutCap * 2)`, default **20** under safety cap `10`). Explicit line ranges ≤80 lines consume audit credits first, allowing Pro to verify multiple worker-edited files without hitting the normal read quota; resets on a new user turn. |
 | **Sliced Multi-Read & Flood Guard** | `PreToolUse` (`read_file`, `view_file`) | Unsliced 300–800 line code reads clamp to `[1, 150]`; >800 line code or >400 line docs are denied. Minified files (>40KB, avg line >4KB) are blocked. Dependency/artifact paths are exempt. |
 | **Batch File Mutex Lock** | `PreToolUse` (`write_file`, `edit_file`, `apply_patch`) | Atomically checks and claims normalized targets in the parent's `batchFileClaims`. Same child may retry; cross-child conflicts are denied. New batches or audit IDs release claims. |
 | **Anti-Recursion & Anti-Polling** | `PreToolUse` (`invoke_subagent`, `define_subagent`, `manage_subagents`) | Blocks nested subagent spawning and `manage_subagents(Action="list")` polling (`Action="kill"` allowed); enforces evidence-based child identity. |
@@ -225,11 +227,12 @@ Quotas scale per user turn according to `TIER_TABLE` (`M` matches the standard b
 
 ### Operational Modes & Environment Variables
 
-Set mode in `.state/mode.json` (`{ "mode": "enforce" | "shadow" | "off" }`, protected from agent edits) or via environment variables:
+Set mode in `.state/mode.json` (`{ "mode": "enforce" | "shadow" | "off" }`; `mode.json`, `bypass-turn.json`, and `fanout-settings.json` are S1-protected from agent edits) or via environment variables:
 
 - `PRO_MODE`: `enforce` (default), `shadow` (log only), `off` (bypass).
 - `PRO_TASK_TIER`: Explicitly pin task scale (`S`, `M`, `L`, or `XL`), overriding panel and heuristic tiers (overridden by `[SCALE=X]` in the turn prompt).
 - `PRO_TIER_AUTO=0`: Disable heuristic scale inference and pin non-explicit turns to `M`.
+- `PRO_MAX_FANOUT`: Override single-batch concurrent fan-out cap (`auto` for model-driven `<=10`, or fixed `1`–`16`; overrides panel `fanout-settings.json`).
 - `PRO_NO_UPDATE_CHECK=1`: Disable background GitHub Release update checks.
 - `PRO_THRASH_LIMIT=3`: Consecutive identical subagent commands before circuit breaker trips (min `2`).
 - `PRO_NATIVE_ORCHESTRATOR=1`: Force `Lite Guard Mode`.

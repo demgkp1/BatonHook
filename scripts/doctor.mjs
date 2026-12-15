@@ -1059,14 +1059,14 @@ check('子代理互斥：research 新批次也清空旧认领', () => {
 });
 
 check('子代理互斥：并发超限拒绝的派单保留原认领', () => {
-  const parentId = 'pfo-mutex-sixth-parent';
-  const file = path.join(TMP, 'mutex-sixth.js');
+  const parentId = 'pfo-mutex-eleventh-parent';
+  const file = path.join(TMP, 'mutex-eleventh.js');
   writeSession(parentId, { phase: 'audit', auditBatchId: 'full-batch', spawnTurnKey: 'same-turn',
-    lastSpawnUserInput: 'same request', currentBatchSpawns: 5, batchFileClaims: { [normFile(file)]: 'owner' } });
+    lastSpawnUserInput: 'same request', currentBatchSpawns: 10, batchFileClaims: { [normFile(file)]: 'owner' } });
   const out = mutexDispatch(parentId, 'same-turn', 'same request');
-  assert(out.decision === 'deny' && out.reason.includes('并发'), 'sixth spawn was not denied');
+  assert(out.decision === 'deny' && out.reason.includes('并发'), 'eleventh spawn was not denied');
   const state = readSession(parentId);
-  assert(state.currentBatchSpawns === 5 && state.auditBatchId === 'full-batch' && claimsFor(parentId)[normFile(file)] === 'owner', 'denied spawn reset batch ownership');
+  assert(state.currentBatchSpawns === 10 && state.auditBatchId === 'full-batch' && claimsFor(parentId)[normFile(file)] === 'owner', 'denied spawn reset batch ownership');
 });
 
 check('子代理互斥：两个真实并发进程对同一文件只能有一个认领成功', () => {

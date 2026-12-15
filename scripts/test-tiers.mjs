@@ -17,12 +17,22 @@ const STATE = path.join(TMP, 'state');
 const WORKSPACE = path.join(TMP, 'workspace');
 fs.mkdirSync(WORKSPACE, { recursive: true });
 for (const key of ['PRO_HARNESS', 'PRO_WORKER_MODEL', 'PRO_RESEARCH_MODEL', 'PRO_SELF_MODEL',
-  'PRO_TASK_TIER', 'PRO_TIER_AUTO', 'PRO_NATIVE_ORCHESTRATOR', 'PLUGIN_DATA']) delete process.env[key];
+  'PRO_TASK_TIER', 'PRO_TIER_AUTO', 'PRO_MAX_FANOUT', 'PRO_NATIVE_ORCHESTRATOR', 'PLUGIN_DATA']) delete process.env[key];
 process.env.PRO_STATE_DIR = STATE;
 process.env.PRO_MODE = 'enforce';
 
 const lib = await import('./lib.mjs');
-const { resolveTaskTier, tierLimits, escalateTier, isHighRiskPath, writeTaskTierSetting } = lib;
+const {
+  DEFAULT_FANOUT_SAFETY_CAP,
+  TIER_TABLE,
+  resolveTaskTier,
+  tierLimits,
+  escalateTier,
+  isHighRiskPath,
+  resolveFanoutCap,
+  writeFanoutSetting,
+  writeTaskTierSetting,
+} = lib;
 const report = await import('./report.mjs');
 
 const transcript = path.join(TMP, 'main.jsonl');
@@ -144,20 +154,43 @@ await test('escalation rises one tier at most once and stops at XL', () => {
   assert.equal(escalateTier(xl), false);
 });
 
-await test('tier limits: M equals v0.8.1 and relaxed doubles read/write/benchmark (capped at directWrite)', () => {
-  assert.deepEqual(tierLimits('M', ''), { tier: 'M', directRead: 3, directWrite: 2, benchmark: 2, fanout: 5, batches: 1, auditCap: 10 });
+await test('tier limits: TIER_TABLE uses fanout 10, relaxed doubles read/write/benchmark, and auditCap scales dynamically', () => {
+  for (const tier of ['S', 'M', 'L', 'XL']) {
+    assert.equal(TIER_TABLE[tier].fanout, 10, `${tier} fanout should be 10`);
+  }
+  assert.deepEqual(tierLimits('M', ''), { tier: 'M', directRead: 3, directWrite: 2, benchmark: 2, fanout: 10, batches: 1, auditCap: 20 });
   const relaxed = tierLimits('M', 'flash-main-relaxed');
   assert.equal(relaxed.directRead, 6);
   assert.equal(relaxed.directWrite, 4);
   assert.equal(relaxed.benchmark, 4);
-  assert.equal(relaxed.fanout, 5);
+  assert.equal(relaxed.fanout, 10);
   assert.equal(relaxed.batches, 1);
-  assert.equal(relaxed.auditCap, 10);
+  assert.equal(relaxed.auditCap, 20);
   const sRelaxed = tierLimits('S', 'flash-main-relaxed');
   assert.equal(sRelaxed.directRead, 4);
   assert.equal(sRelaxed.directWrite, 2);
   assert.equal(sRelaxed.benchmark, 2);
-  assert.deepEqual(tierLimits('S', ''), { tier: 'S', directRead: 2, directWrite: 1, benchmark: 1, fanout: 2, batches: 1, auditCap: 6 });
+  assert.deepEqual(tierLimits('S', ''), { tier: 'S', directRead: 2, directWrite: 1, benchmark: 1, fanout: 10, batches: 1, auditCap: 20 });
+  assert.equal(tierLimits('S', '', 5).auditCap, 10);
+  assert.equal(tierLimits('L', '', 5).auditCap, 14);
+  assert.equal(tierLimits('XL', '', 16).auditCap, 32);
+  assert.equal(tierLimits('XL', '', 16).fanout, 16);
+});
+
+await test('resolveFanoutCap priority: PRO_MAX_FANOUT env > panel fanout-settings.json > default auto=10', () => {
+  writeFanoutSetting('auto');
+  assert.deepEqual(resolveFanoutCap({}), { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' });
+  writeFanoutSetting('12');
+  try {
+    assert.deepEqual(resolveFanoutCap({}), { cap: 12, mode: 'fixed', source: 'panel', raw: '12' });
+    assert.deepEqual(resolveFanoutCap({ PRO_MAX_FANOUT: '5' }), { cap: 5, mode: 'fixed', source: 'env', raw: '5' });
+    assert.deepEqual(resolveFanoutCap({ PRO_MAX_FANOUT: 'auto' }), { cap: 10, mode: 'auto', source: 'env', raw: 'auto' });
+    // Invalid env falls back to panel
+    assert.deepEqual(resolveFanoutCap({ PRO_MAX_FANOUT: '99' }), { cap: 12, mode: 'fixed', source: 'panel', raw: '12' });
+  } finally {
+    writeFanoutSetting('auto');
+  }
+  assert.deepEqual(resolveFanoutCap({}), { cap: 10, mode: 'auto', source: 'auto', raw: 'auto' });
 });
 
 /* --------------------------------------------------- guard behaviour */
@@ -206,28 +239,40 @@ await test('XL tier denies at the cap without escalation', () => {
   assert.equal(state('xl').taskTier, 'XL');
 });
 
-await test('fan-out cap follows the tier (S allows 2 per batch)', () => {
+await test('fan-out cap is independent of tier (S allows default 10 per batch and denies 11th)', () => {
   const input = 'fix src/only.js';
   turn('fan', input);
   assert.equal(state('fan').taskTier, 'S');
-  assert.equal(decision(spawn('fan', input, 'fan-b1')), 'allow');
-  assert.equal(decision(spawn('fan', input, 'fan-b1')), 'allow');
+  for (let i = 0; i < 10; i += 1) {
+    assert.equal(decision(spawn('fan', input, 'fan-b1')), 'allow', `spawn ${i + 1}`);
+  }
   assert.equal(decision(spawn('fan', input, 'fan-b1')), 'deny');
 });
 
-await test('batch limit: M denies a second batch, L allows two and denies the third', () => {
-  const mInput = 'routine maintenance task';
-  turn('batch-m', mInput);
-  assert.equal(state('batch-m').taskTier, 'M');
-  assert.equal(decision(spawn('batch-m', mInput, 'm-b1')), 'allow');
-  assert.equal(decision(spawn('batch-m', mInput, 'm-b2')), 'deny', 'M allows one batch per turn');
+await test('batch limit: explicit M denies 2nd batch, explicit L allows 2 and denies 3rd, heuristic M auto-escalates once to L', () => {
+  const mExplicit = '[SCALE=M] routine maintenance task';
+  turn('batch-m-exp', mExplicit);
+  assert.equal(state('batch-m-exp').taskTier, 'M');
+  assert.equal(state('batch-m-exp').tierSource, 'explicit');
+  assert.equal(decision(spawn('batch-m-exp', mExplicit, 'me-b1')), 'allow');
+  assert.equal(decision(spawn('batch-m-exp', mExplicit, 'me-b2')), 'deny', 'explicit M allows one batch per turn');
 
-  const lInput = 'work on src/a.js src/b.js src/c.js src/d.js';
+  const mAuto = 'routine maintenance task';
+  turn('batch-m-auto', mAuto);
+  assert.equal(state('batch-m-auto').taskTier, 'M');
+  assert.equal(state('batch-m-auto').tierSource, 'heuristic');
+  assert.equal(decision(spawn('batch-m-auto', mAuto, 'ma-b1')), 'allow');
+  assert.equal(decision(spawn('batch-m-auto', mAuto, 'ma-b2')), 'allow', 'heuristic M auto-escalates to L for 2nd batch');
+  assert.equal(state('batch-m-auto').taskTier, 'L');
+  assert.equal(state('batch-m-auto').tierEscalated, true);
+  assert.equal(decision(spawn('batch-m-auto', mAuto, 'ma-b3')), 'deny', 'already escalated once this turn');
+
+  const lInput = '[SCALE=L] work on src/a.js src/b.js src/c.js src/d.js';
   turn('batch-l', lInput);
   assert.equal(state('batch-l').taskTier, 'L');
   assert.equal(decision(spawn('batch-l', lInput, 'l-b1')), 'allow');
   assert.equal(decision(spawn('batch-l', lInput, 'l-b2')), 'allow');
-  assert.equal(decision(spawn('batch-l', lInput, 'l-b3')), 'deny', 'L allows two batches per turn');
+  assert.equal(decision(spawn('batch-l', lInput, 'l-b3')), 'deny', 'explicit L allows two batches per turn');
   // Fan-out resets per batch: batch 2 admitted its own spawns above.
   assert.equal(state('batch-l').currentBatchSpawns, 1);
 });
@@ -290,7 +335,7 @@ await test('heuristic S tier escalates to M on 2nd write before dispatch; explic
 });
 
 await test('research dispatches do not consume batchesUsed (research -> self succeeds under M tier)', () => {
-  const mInput = 'routine maintenance task';
+  const mInput = '[SCALE=M] routine maintenance task';
   turn('res-batch', mInput);
   assert.equal(state('res-batch').taskTier, 'M');
   assert.equal(decision(spawn('res-batch', mInput, 'rb-1', 'research')), 'allow');
@@ -298,7 +343,7 @@ await test('research dispatches do not consume batchesUsed (research -> self suc
   assert.equal(Number(state('res-batch').batchesUsed || 0), 0);
   assert.equal(decision(spawn('res-batch', mInput, 'rb-2', 'self')), 'allow', 'self succeeds after research');
   assert.equal(state('res-batch').batchesUsed, 1);
-  assert.equal(decision(spawn('res-batch', mInput, 'rb-3', 'self')), 'deny', '2nd self batch denied under M');
+  assert.equal(decision(spawn('res-batch', mInput, 'rb-3', 'self')), 'deny', '2nd self batch denied under explicit M');
 
   turn('res-same', mInput);
   assert.equal(decision(spawn('res-same', mInput, 'rs-1', 'research')), 'allow');

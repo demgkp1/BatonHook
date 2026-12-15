@@ -21,6 +21,7 @@ import {
   currentMode,
   detectNativeOrchestrator,
   economicAgyModel,
+  escalateTier,
   getArgs,
   isSubAgent,
   lastUserInput,
@@ -31,6 +32,7 @@ import {
   readCapabilities,
   readSession,
   recordMetric,
+  resolveFanoutCap,
   setContext,
   targetWorkerModel,
   tierLimits,
@@ -174,32 +176,45 @@ function decide() {
           (userInput && state.lastSpawnUserInput !== userInput);
 
         // Tier-aware caps when a tier was resolved for this session;
-        // sessions without one keep the exact legacy numbers (fan-out 5,
-        // no per-turn batch limit, Audit cap 10).
-        const limits = state.taskTier ? tierLimits(state.taskTier, strategy) : null;
-        const fanoutCap = limits ? limits.fanout : 5;
-        const auditCap = limits ? limits.auditCap : 10;
+        // sessions without one keep the exact legacy numbers (no per-turn batch limit),
+        // while single-batch fan-out and Audit caps follow resolveFanoutCap().
+        const fanoutInfo = resolveFanoutCap();
+        const fanoutCap = fanoutInfo.cap;
+        state.fanoutCap = fanoutCap;
+        state.fanoutMode = fanoutInfo.mode;
+        let limits = state.taskTier ? tierLimits(state.taskTier, strategy, fanoutCap) : null;
+        let auditCap = limits ? limits.auditCap : Math.max(10, fanoutCap * 2);
 
         let batchCount = isNewBatch ? 0 : Number(state.currentBatchSpawns || 0);
         let researchBatchCount = isNewBatch ? 0 : Number(state.currentBatchResearchSpawns || 0);
         const batchHasSelf = isNewBatch ? false : Boolean(state.currentBatchHasSelf);
 
         if (!isDoctor && batchCount >= fanoutCap) {
+          const fanoutSourceLabel = fanoutInfo.mode === 'auto'
+            ? '模型自主安全硬顶'
+            : (fanoutInfo.source === 'env' ? '环境变量 PRO_MAX_FANOUT' : '面板固定上限');
           quotaDeny = true;
           denyReason =
-            `【并发守门拦截】单轮并发派发 Subagent 数量已达硬性上限 (${fanoutCap}个)。请立即结束当前回复轮次（不要再调用工具），静默等待系统异步唤醒与子代理消息通知，待当前批次完成汇报后再继续派发，避免上下文泄洪与文件冲突。`;
+            `【并发守门拦截】单轮并发派发 Subagent 数量已达上限 (${fanoutCap}个，来源：${fanoutSourceLabel})。请先按独立模块合并细碎任务，或在侧边栏面板将「单批并发上限」调高（最高 16）；若仍需分批，请立即结束当前回复轮次（不要再调用工具），静默等待系统异步唤醒与子代理消息通知，待当前批次完成汇报后再继续派发，避免上下文泄洪与文件冲突。`;
           return state;
         }
 
         // Only implementation dispatches (non-research) consume a turn batch;
         // research→self must not be blocked by batch=1 on S/M tiers.
         // Native orchestrator owns multi-wave batch cadence while keeping fanoutCap.
+        const batchesUsed = state.batchStarted ? Number(state.batchesUsed || 1) : 0;
         if (!isDoctor && !orchInState.active && typeName !== 'research' && limits && !batchHasSelf &&
-            state.batchStarted && Number(state.batchesUsed || 1) >= limits.batches) {
-          quotaDeny = true;
-          denyReason =
-            `【批次守门拦截】本轮任务规模档位 ${state.taskTier} 每轮最多 ${limits.batches} 个派单批次，已用满。请结束当前回复轮次，等待本批子代理汇报后在下一轮继续，或在用户输入中用 [SCALE=L] / [SCALE=XL] 显式指定更大规模。`;
-          return state;
+            batchesUsed >= limits.batches) {
+          if (escalateTier(state)) {
+            limits = tierLimits(state.taskTier, strategy, fanoutCap);
+            auditCap = limits.auditCap;
+          }
+          if (batchesUsed >= limits.batches) {
+            quotaDeny = true;
+            denyReason =
+              `【批次守门拦截】本轮任务规模档位 ${state.taskTier} 每轮最多 ${limits.batches} 个派单批次，已用满。请结束当前回复轮次，等待本批子代理汇报后在下一轮继续，或在用户输入中用 [SCALE=L] / [SCALE=XL] 显式指定更大规模。`;
+            return state;
+          }
         }
 
         batchCount += 1;

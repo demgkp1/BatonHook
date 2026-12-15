@@ -60,9 +60,10 @@ export const PLUGIN_VERSION = (() => {
  */
 const ownedLocks = new Map();
 
-export function acquireLock(lockFile, timeoutMs = 2000) {
+export function acquireLock(lockFile, timeoutMs = 4000) {
   const start = Date.now();
   const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+  const spinWait = () => Atomics.wait(sleepBuffer, 0, 0, 12 + Math.floor(Math.random() * 13));
   while (Date.now() - start < timeoutMs) {
     try {
       const fd = fs.openSync(lockFile, 'wx');
@@ -78,7 +79,7 @@ export function acquireLock(lockFile, timeoutMs = 2000) {
       if (err && err.code === 'EEXIST') {
         try {
           const st = fs.statSync(lockFile);
-          if (Date.now() - st.mtimeMs > 3000) {
+          if (Date.now() - st.mtimeMs > 5000) {
             let liveOwner = false;
             try {
               const owner = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
@@ -94,7 +95,7 @@ export function acquireLock(lockFile, timeoutMs = 2000) {
               /* Legacy/empty abandoned locks can still be reaped. */
             }
             if (liveOwner) {
-              Atomics.wait(sleepBuffer, 0, 0, 15);
+              spinWait();
               continue;
             }
             try {
@@ -108,14 +109,14 @@ export function acquireLock(lockFile, timeoutMs = 2000) {
           // lock file may have just been removed by another process
           continue;
         }
-        Atomics.wait(sleepBuffer, 0, 0, 15);
+        spinWait();
       } else {
         try {
           fs.mkdirSync(path.dirname(lockFile), { recursive: true });
         } catch {
           /* ignore */
         }
-        Atomics.wait(sleepBuffer, 0, 0, 15);
+        spinWait();
       }
     }
   }
@@ -821,12 +822,17 @@ export function detectModelCapabilities(payload = CTX, force = false) {
  * signals (mentioned files, keywords, git state); every guard consumes
  * tierLimits(). M is exactly the v0.8.1 behaviour.
  */
+export const DEFAULT_FANOUT_SAFETY_CAP = 10;
+export const FANOUT_MIN = 1;
+export const FANOUT_MAX = 16;
+export const FANOUT_PANEL_CHOICES = ['auto', '5', '8', '10', '12', '16'];
+
 export const TIER_ORDER = ['S', 'M', 'L', 'XL'];
 export const TIER_TABLE = {
-  S: { directRead: 2, directWrite: 1, benchmark: 1, fanout: 2, batches: 1, auditCap: 6 },
-  M: { directRead: 3, directWrite: 2, benchmark: 2, fanout: 5, batches: 1, auditCap: 10 },
-  L: { directRead: 5, directWrite: 3, benchmark: 2, fanout: 5, batches: 2, auditCap: 14 },
-  XL: { directRead: 8, directWrite: 4, benchmark: 2, fanout: 5, batches: 3, auditCap: 20 },
+  S: { directRead: 2, directWrite: 1, benchmark: 1, fanout: DEFAULT_FANOUT_SAFETY_CAP, batches: 1, auditCap: 6 },
+  M: { directRead: 3, directWrite: 2, benchmark: 2, fanout: DEFAULT_FANOUT_SAFETY_CAP, batches: 1, auditCap: 10 },
+  L: { directRead: 5, directWrite: 3, benchmark: 2, fanout: DEFAULT_FANOUT_SAFETY_CAP, batches: 2, auditCap: 14 },
+  XL: { directRead: 8, directWrite: 4, benchmark: 2, fanout: DEFAULT_FANOUT_SAFETY_CAP, batches: 3, auditCap: 20 },
 };
 
 const isAgyHarness = (harness) => !harness || harness === 'antigravity';
@@ -913,6 +919,72 @@ export function resolveOrchestratorPolicy(env = process.env) {
   return ORCHESTRATOR_MODE_CHOICES.includes(fromSetting) ? fromSetting : 'coexist';
 }
 
+const FANOUT_SETTINGS_FILE = path.join(path.dirname(TASK_TIER_FILE), 'fanout-settings.json');
+
+function normalizeFanoutChoice(value) {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    const asStr = String(value);
+    if (FANOUT_PANEL_CHOICES.includes(asStr)) return asStr;
+  }
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    if (FANOUT_PANEL_CHOICES.includes(norm)) return norm;
+  }
+  throw new TypeError(`Max fanout must be one of: ${FANOUT_PANEL_CHOICES.join(', ')}`);
+}
+
+/** Panel "max fanout" setting, stored beside task-tier.json. */
+export function readFanoutSetting(harness = process.env.PRO_HARNESS || HARNESS) {
+  try {
+    const file = !explicitStateDir && !isAgyHarness(harness)
+      ? path.join(STATE_DIR, 'fanout-settings.json')
+      : FANOUT_SETTINGS_FILE;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        Reflect.ownKeys(parsed).length !== 1 || !Object.hasOwn(parsed, 'maxFanout')) {
+      return { maxFanout: 'auto' };
+    }
+    return { maxFanout: normalizeFanoutChoice(parsed.maxFanout) };
+  } catch {
+    return { maxFanout: 'auto' };
+  }
+}
+
+export function writeFanoutSetting(value) {
+  const raw = value && typeof value === 'object' && !Array.isArray(value)
+    ? (Reflect.ownKeys(value).length === 1 && Object.hasOwn(value, 'maxFanout') ? value.maxFanout : undefined)
+    : value;
+  const maxFanout = normalizeFanoutChoice(raw);
+  return atomicWriteSettingsFile(FANOUT_SETTINGS_FILE, { maxFanout });
+}
+
+/**
+ * Effective single-batch fanout policy.
+ * Priority: PRO_MAX_FANOUT env var (1..16 or 'auto') > panel fanout-settings.json > default 'auto' (model-driven, safety cap 10).
+ */
+export function resolveFanoutCap(env = process.env, harness = process.env.PRO_HARNESS || HARNESS) {
+  const envRaw = String((env && env.PRO_MAX_FANOUT) || '').trim().toLowerCase();
+  if (envRaw) {
+    if (envRaw === 'auto') {
+      return { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'env', raw: 'auto' };
+    }
+    if (/^\d+$/.test(envRaw)) {
+      const n = Number.parseInt(envRaw, 10);
+      if (n >= FANOUT_MIN && n <= FANOUT_MAX) {
+        return { cap: n, mode: 'fixed', source: 'env', raw: String(n) };
+      }
+    }
+  }
+  const panel = readFanoutSetting(harness).maxFanout;
+  if (panel !== 'auto') {
+    const n = Number.parseInt(panel, 10);
+    if (Number.isInteger(n) && n >= FANOUT_MIN && n <= FANOUT_MAX) {
+      return { cap: n, mode: 'fixed', source: 'panel', raw: String(n) };
+    }
+  }
+  return { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' };
+}
+
 const XL_KEYWORDS = /全仓|全仓库|整个仓库|迁移|批量|所有模块|全部模块|repo-wide|whole repo|migration|migrate|bulk|all modules/i;
 const L_KEYWORDS = /重构|跨模块|前后端|多个模块|refactor|cross-module|multi-module|full-stack/i;
 
@@ -977,18 +1049,22 @@ export function resolveTaskTier({ input = '', changedFiles = 0, env = process.en
  * Flash direct write limit); fan-out, batches and the Audit cap are never
  * multiplied.
  */
-export function tierLimits(tier, strategy = '') {
+export function tierLimits(tier, strategy = '', fanoutCapOverride = null) {
   const base = TIER_TABLE[tier] || TIER_TABLE.M;
   const mult = strategy === 'flash-main-relaxed' ? 2 : 1;
   const directWrite = base.directWrite * mult;
+  const fanout = Number.isInteger(fanoutCapOverride) && fanoutCapOverride >= FANOUT_MIN && fanoutCapOverride <= FANOUT_MAX
+    ? fanoutCapOverride
+    : base.fanout;
+  const auditCap = Math.max(base.auditCap, fanout * 2);
   return {
     tier: TIER_TABLE[tier] ? tier : 'M',
     directRead: base.directRead * mult,
     directWrite,
     benchmark: Math.min(base.benchmark * mult, directWrite),
-    fanout: base.fanout,
+    fanout,
     batches: base.batches,
-    auditCap: base.auditCap,
+    auditCap,
   };
 }
 
@@ -1579,7 +1655,7 @@ export function ensureStateDir() {
 
 export function isProtectedStateFile(filePath) {
   const base = basenameOf(filePath);
-  return base === 'mode.json' || base === 'bypass-turn.json';
+  return base === 'mode.json' || base === 'bypass-turn.json' || base === 'fanout-settings.json';
 }
 
 const DISARMED_BYPASS_TURN = Object.freeze({
@@ -1822,7 +1898,7 @@ function isDeadOrCorruptLock(lockPath) {
   }
 }
 
-function isLockStale(lockPath, now, staleMs = 3000) {
+function isLockStale(lockPath, now, staleMs = 5000) {
   const st = fs.statSync(lockPath);
   if (now - st.mtimeMs > staleMs) return true;
   return isDeadOrCorruptLock(lockPath);

@@ -267,7 +267,8 @@ for(const count of [1,3,5]) await test(count+' self dispatches grant exactly two
   assert.equal(lib.readSession(id).readsSinceDispatch.length,3);
   assert.equal(decision(hook('guard-read-file.mjs',read(id,files[11]))),'deny');
 });
-await test('denied sixth spawn, definitions, research and followups do not mint self audit quota',()=>{
+await test('denied eleventh spawn, definitions, research and followups do not mint self audit quota',()=>{
+  for(let i=0;i<5;i++)assert.equal(decision(hook('guard-subagent.mjs',dispatch('audit-5'))),'allow');
   const before=lib.readSession('audit-5').auditSliceQuota;
   assert.equal(decision(hook('guard-subagent.mjs',dispatch('audit-5'))),'deny');
   assert.equal(lib.readSession('audit-5').auditSliceQuota,before);
@@ -366,11 +367,11 @@ await test('a new research batch clears an older self wakeup marker and off mode
   assert.equal(lib.readSession('off-self').auditPendingWakeup,false);
   assert.equal(lib.readSession('off-self').phase,'explore');
 });
-await test('parallel spawn admissions cap audit quota at ten and reject overflow',async()=>{
-  const out=await Promise.all(Array.from({length:8},()=>concurrent('guard-subagent.mjs',dispatch('audit-parallel'))));
-  assert.equal(out.filter(item=>decision(item)==='allow').length,5);
+await test('parallel spawn admissions cap audit quota at twenty and reject overflow',async()=>{
+  const out=await Promise.all(Array.from({length:13},()=>concurrent('guard-subagent.mjs',dispatch('audit-parallel'))));
+  assert.equal(out.filter(item=>decision(item)==='allow').length,10);
   assert.equal(out.filter(item=>decision(item)==='deny').length,3);
-  assert.equal(lib.readSession('audit-parallel').auditSliceQuota,10);
+  assert.equal(lib.readSession('audit-parallel').auditSliceQuota,20);
 });
 await test('parallel audit reads atomically consume a shared budget without lost decrements',async()=>{
   fillReads('audit-read-parallel',{auditSliceQuota:6});
@@ -380,12 +381,12 @@ await test('parallel audit reads atomically consume a shared budget without lost
   assert.equal(out.filter(item=>decision(item)==='deny').length,3);
   assert.equal(lib.readSession('audit-read-parallel').readsSinceDispatch.length,3);
 });
-await test('child and parent retain the latest ten masked admitted commands with timestamps',()=>{
+await test('child and parent retain the latest masked admitted commands with dynamic capacities',()=>{
   hook('guard-subagent.mjs',dispatch('command-parent'));
-  for(let i=0;i<12;i++)assert.equal(decision(hook('guard-command.mjs',command('command-child','node check.js token=hidden-'+i+' api_key="quoted secret" --case '+i,{parentConversationId:'command-parent'}))),'allow');
-  for(const id of ['command-child','command-parent']) {
+  for(let i=0;i<35;i++)assert.equal(decision(hook('guard-command.mjs',command('command-child','node check.js token=hidden-'+i+' api_key="quoted secret" --case '+i,{parentConversationId:'command-parent'}))),'allow');
+  for(const [id,expectedLen,firstCase] of [['command-child',15,20],['command-parent',30,5]]) {
     const rows=lib.readSession(id).subagentCommands;
-    assert.equal(rows.length,10);assert(rows[0].command.endsWith('--case 2'));assert(rows[9].command.endsWith('--case 11'));
+    assert.equal(rows.length,expectedLen);assert(rows[0].command.endsWith('--case '+firstCase));assert(rows[expectedLen-1].command.endsWith('--case 34'));
     assert(!JSON.stringify(rows).includes('hidden-'));assert(!JSON.stringify(rows).includes('quoted secret'));
     assert(rows.every(row=>row.status==='allowed' && Number.isFinite(row.ts) && row.auditBatchId===lib.readSession('command-parent').auditBatchId));
   }

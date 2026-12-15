@@ -29,6 +29,7 @@ const {
   SPAWN_LOCK,
   STATE_DIR,
   updateSession,
+  writeFanoutSetting,
   writeSession,
 } = await import('./lib.mjs');
 
@@ -273,7 +274,7 @@ if (mode === 'spawn') {
 }
 
 async function test3_quotaAndDynamicRead() {
-  console.log('\n[TEST 3] 守门员并发配额（1~5 放行，第 6 次 deny）与动态 Read 扩容');
+  console.log('\n[TEST 3] 守门员默认并发配额（1~10 放行，第 11 次 deny）、面板 5/16 与动态 Read 扩容');
   const convId = 'test-quota-conv';
   const sessFile = path.join(SESSION_DIR, `${convId}.json`);
   const lockFile = path.join(SESSION_DIR, `${convId}.lock`);
@@ -281,9 +282,10 @@ async function test3_quotaAndDynamicRead() {
   try { fs.unlinkSync(lockFile); } catch {}
   try { fs.unlinkSync(SPAWN_FILE); } catch {}
   try { fs.unlinkSync(SPAWN_LOCK); } catch {}
+  writeFanoutSetting('auto');
 
-  const dispatchPayload = (num) => ({
-    conversationId: convId,
+  const dispatchPayload = (num, cid = convId) => ({
+    conversationId: cid,
     toolCall: {
       name: 'invoke_subagent',
       args: { TypeName: 'self', Model: 'flash', Prompt: `子任务 ${num}` },
@@ -291,9 +293,9 @@ async function test3_quotaAndDynamicRead() {
     lastUserInput: '请并发执行',
   });
 
-  // 连续 6 次调用 guard-subagent.mjs：第 1~5 次放行且 maxReadsAllowed 正确动态扩容（至 6/8/10），第 6 次物理 deny
-  const expectedMaxReads = { 1: 3, 2: 4, 3: 6, 4: 8, 5: 10 };
-  for (let i = 1; i <= 5; i++) {
+  // 连续 11 次调用 guard-subagent.mjs：第 1~10 次放行且 maxReadsAllowed 动态扩容至 20，第 11 次物理 deny
+  const expectedMaxReads = { 1: 3, 2: 4, 3: 6, 4: 8, 5: 10, 6: 12, 7: 14, 8: 16, 9: 18, 10: 20 };
+  for (let i = 1; i <= 10; i++) {
     const res = runHook('guard-subagent.mjs', dispatchPayload(i));
     assert.equal(res.decision, 'allow', `Call ${i} should be allowed, got ${JSON.stringify(res)}`);
     const sess = readSession(convId);
@@ -305,10 +307,41 @@ async function test3_quotaAndDynamicRead() {
     );
   }
 
-  const res6 = runHook('guard-subagent.mjs', dispatchPayload(6));
-  assert.equal(res6.decision, 'deny', `Call 6 should be denied, got ${JSON.stringify(res6)}`);
-  assert(res6.reason.includes('【并发守门拦截】'), `Reason should include 【并发守门拦截】, got: ${res6.reason}`);
-  console.log('  PASS 守门员单轮并发上限 5 个有效控制，第 1~5 次放行且 maxReadsAllowed 成功动态扩容（至 6/8/10），第 6 次被物理拦截！');
+  const res11 = runHook('guard-subagent.mjs', dispatchPayload(11));
+  assert.equal(res11.decision, 'deny', `Call 11 should be denied, got ${JSON.stringify(res11)}`);
+  assert(res11.reason.includes('【并发守门拦截】'), `Reason should include 【并发守门拦截】, got: ${res11.reason}`);
+  assert(res11.reason.includes('10个'), `Reason should include 10个, got: ${res11.reason}`);
+  console.log('  PASS 默认安全硬顶 10 个有效控制，第 1~10 次放行且 maxReadsAllowed 动态扩容至 20，第 11 次被物理拦截！');
+
+  // 面板固定 5 与固定 16 测试
+  try {
+    writeFanoutSetting('5');
+    const conv5 = 'test-quota-conv-5';
+    try { fs.unlinkSync(path.join(SESSION_DIR, `${conv5}.json`)); } catch {}
+    for (let i = 1; i <= 5; i++) {
+      assert.equal(runHook('guard-subagent.mjs', dispatchPayload(i, conv5)).decision, 'allow', `Panel 5 call ${i}`);
+    }
+    const deny5 = runHook('guard-subagent.mjs', dispatchPayload(6, conv5));
+    assert.equal(deny5.decision, 'deny');
+    assert(deny5.reason.includes('面板固定上限'), `Expected panel source in reason, got: ${deny5.reason}`);
+    try { fs.unlinkSync(path.join(SESSION_DIR, `${conv5}.json`)); } catch {}
+    try { fs.unlinkSync(path.join(SESSION_DIR, `${conv5}.lock`)); } catch {}
+
+    writeFanoutSetting('16');
+    const conv16 = 'test-quota-conv-16';
+    try { fs.unlinkSync(path.join(SESSION_DIR, `${conv16}.json`)); } catch {}
+    for (let i = 1; i <= 16; i++) {
+      assert.equal(runHook('guard-subagent.mjs', dispatchPayload(i, conv16)).decision, 'allow', `Panel 16 call ${i}`);
+    }
+    const deny16 = runHook('guard-subagent.mjs', dispatchPayload(17, conv16));
+    assert.equal(deny16.decision, 'deny');
+    assert(deny16.reason.includes('16个'), `Expected 16个 in reason, got: ${deny16.reason}`);
+    try { fs.unlinkSync(path.join(SESSION_DIR, `${conv16}.json`)); } catch {}
+    try { fs.unlinkSync(path.join(SESSION_DIR, `${conv16}.lock`)); } catch {}
+    console.log('  PASS 面板固定上限 5（第 6 次 deny）与 16（1~16 放行、第 17 次 deny）验证通过！');
+  } finally {
+    writeFanoutSetting('auto');
+  }
 
   // Dynamic Read Expansion test
   const readConvId = 'test-dyn-read-conv';
@@ -524,6 +557,59 @@ async function test5_systemWakeupAndAuditReset() {
   console.log('  PASS <SYSTEM_MESSAGE> 唤醒继承档位/批次与真实新轮次清理 auditPendingWakeup 验证通过！');
 }
 
+async function test6_parallel12DispatchStress() {
+  console.log('\n[TEST 6] 12 并发同时派单压测（无【状态锁忙】误拒、零丢数）');
+  const convId = 'test-parallel-12-stress';
+  const sessFile = path.join(SESSION_DIR, `${convId}.json`);
+  const lockFile = path.join(SESSION_DIR, `${convId}.lock`);
+  try { fs.unlinkSync(sessFile); } catch {}
+  try { fs.unlinkSync(lockFile); } catch {}
+  try { fs.unlinkSync(SPAWN_FILE); } catch {}
+  try { fs.unlinkSync(SPAWN_LOCK); } catch {}
+
+  const { spawn } = await import('node:child_process');
+  const results = await Promise.all(Array.from({ length: 12 }, (_, i) => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(SCRIPT_DIR, 'guard-subagent.mjs')], {
+      cwd: SCRIPT_DIR,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, PRO_STATE_DIR: TMP_DIR, PRO_MODE: 'enforce', PRO_MAX_FANOUT: '16' },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    child.once('error', reject);
+    child.once('exit', (code) => {
+      try {
+        assert.equal(code, 0, stderr);
+        resolve(JSON.parse(stdout));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    child.stdin.end(JSON.stringify({
+      conversationId: convId,
+      lastUserInput: '并发压测 12 个模块',
+      toolCall: {
+        name: 'invoke_subagent',
+        args: { TypeName: 'self', Model: 'flash', Prompt: `压测子任务 ${i + 1}` },
+      },
+    }));
+  })));
+
+  const busyDenies = results.filter((r) => String(r.reason || '').includes('状态锁忙'));
+  assert.equal(busyDenies.length, 0, `Expected zero lock-busy denials, got: ${JSON.stringify(busyDenies)}`);
+  assert.equal(results.filter((r) => (r.decision || 'allow') === 'allow').length, 12, 'All 12 concurrent dispatches should be allowed');
+  const sess = readSession(convId);
+  assert.equal(sess.currentBatchSpawns, 12, `Expected 12 spawns recorded without lost updates, got ${sess.currentBatchSpawns}`);
+  try { fs.unlinkSync(sessFile); } catch {}
+  try { fs.unlinkSync(lockFile); } catch {}
+  try { fs.unlinkSync(SPAWN_FILE); } catch {}
+  try { fs.unlinkSync(SPAWN_LOCK); } catch {}
+  console.log('  PASS 12 并发同时派单零【状态锁忙】误拒、零丢数（currentBatchSpawns=12）！');
+}
+
 process.on('exit', () => {
   try {
     fs.rmSync(TMP_DIR, { recursive: true, force: true });
@@ -540,6 +626,7 @@ async function main() {
     await test3_quotaAndDynamicRead();
     await test4_recursionAndPollingGuards();
     await test5_systemWakeupAndAuditReset();
+    await test6_parallel12DispatchStress();
     console.log('\n====================================================');
     console.log('🎉 所有并发、配额与守门集成测试 100% 通过！');
     console.log('====================================================\n');

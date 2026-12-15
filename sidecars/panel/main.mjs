@@ -6,6 +6,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CAPABILITIES_FILE,
+  DEFAULT_FANOUT_SAFETY_CAP,
+  FANOUT_PANEL_CHOICES,
   INVOCABLE_SUBAGENT_MODELS,
   ORCHESTRATOR_MODE_CHOICES,
   PLUGIN_VERSION,
@@ -20,10 +22,13 @@ import {
   inspectLocks,
   panelModelOverrides,
   readBypassTurn,
+  readFanoutSetting,
   readOrchestratorModeSetting,
   readPanelSettings,
   readRuntimeStatus,
   readTaskTierSetting,
+  resolveFanoutCap,
+  writeFanoutSetting,
   writeOrchestratorModeSetting,
   writePanelSettings,
   writeTaskTierSetting,
@@ -99,6 +104,9 @@ const installed = {
   writePanelSettings,
   readTaskTierSetting,
   writeTaskTierSetting,
+  readFanoutSetting,
+  writeFanoutSetting,
+  resolveFanoutCap,
   readOrchestratorModeSetting,
   writeOrchestratorModeSetting,
   readBypassTurn,
@@ -262,8 +270,20 @@ async function readInput(req) {
 function exactKeys(data, keys) {
   if (Object.keys(data).length !== keys.length || !keys.every(k => Object.hasOwn(data, k))) reject(400, 'INVALID_PAYLOAD', '请求字段无效。');
 }
+function normalizeMaxFanout(value) {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    const asStr = String(value);
+    return FANOUT_PANEL_CHOICES.includes(asStr) ? asStr : null;
+  }
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    return FANOUT_PANEL_CHOICES.includes(norm) ? norm : null;
+  }
+  return null;
+}
+
 function checkSettingsPayload(data) {
-  const allowed = new Set(['csrfToken', 'model', 'taskTier', 'orchestratorMode']);
+  const allowed = new Set(['csrfToken', 'model', 'taskTier', 'orchestratorMode', 'maxFanout']);
   const keys = Object.keys(data);
   if (!Object.hasOwn(data, 'csrfToken') || !Object.hasOwn(data, 'model') || !keys.every(k => allowed.has(k))) {
     reject(400, 'INVALID_PAYLOAD', '请求字段无效。');
@@ -281,6 +301,9 @@ function panelHandler({ preview, uiToken, actions }) {
     ...actions,
     readTaskTierSetting: actions?.readTaskTierSetting ?? installed.readTaskTierSetting,
     writeTaskTierSetting: actions?.writeTaskTierSetting ?? installed.writeTaskTierSetting,
+    readFanoutSetting: actions?.readFanoutSetting ?? installed.readFanoutSetting,
+    writeFanoutSetting: actions?.writeFanoutSetting ?? installed.writeFanoutSetting,
+    resolveFanoutCap: actions?.resolveFanoutCap ?? installed.resolveFanoutCap,
     readOrchestratorModeSetting: actions?.readOrchestratorModeSetting ?? installed.readOrchestratorModeSetting,
     writeOrchestratorModeSetting: actions?.writeOrchestratorModeSetting ?? installed.writeOrchestratorModeSetting,
     readBypassTurn: actions?.readBypassTurn ?? installed.readBypassTurn,
@@ -295,6 +318,7 @@ function panelHandler({ preview, uiToken, actions }) {
   const csrfToken = randomBytes(32).toString('base64url');
   let memorySettings;
   let previewTaskTier = 'auto';
+  let previewMaxFanout = 'auto';
   let previewOrchestratorMode = 'coexist';
   let previewBypassTurn = { ...DEFAULT_BYPASS_TURN };
   let updating = false;
@@ -345,6 +369,19 @@ function panelHandler({ preview, uiToken, actions }) {
           model: panelSettings.model,
           taskTier: taskTierSetting?.tier ?? 'auto',
         };
+        const fanoutSetting = preview
+          ? { maxFanout: previewMaxFanout }
+          : safeSync(() => resolvedActions.readFanoutSetting(), { maxFanout: 'auto' });
+        const fanoutInfo = preview
+          ? (previewMaxFanout === 'auto'
+            ? { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' }
+            : { cap: Number.parseInt(previewMaxFanout, 10), mode: 'fixed', source: 'panel', raw: previewMaxFanout })
+          : safeSync(() => resolvedActions.resolveFanoutCap(), { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' });
+        const maxFanout = normalizeMaxFanout(fanoutSetting?.maxFanout) ?? 'auto';
+        const resolvedOverrides = {
+          ...overrides,
+          maxFanout: !preview && fanoutInfo?.source === 'env' ? fanoutInfo.raw : null,
+        };
         const orchestratorMode = preview
           ? previewOrchestratorMode
           : safeSync(() => resolvedActions.readOrchestratorModeSetting(), 'coexist');
@@ -367,7 +404,11 @@ function panelHandler({ preview, uiToken, actions }) {
         json(res, 200, {
           version: install.version || PLUGIN_VERSION,
           settings,
-          overrides,
+          overrides: resolvedOverrides,
+          maxFanout,
+          effectiveFanoutCap: fanoutInfo.cap,
+          fanoutMode: fanoutInfo.mode,
+          fanoutSource: fanoutInfo.source,
           install,
           runtime,
           guard: readGuardInfo(preview, orchestrator),
@@ -394,10 +435,15 @@ function panelHandler({ preview, uiToken, actions }) {
         const { model } = data;
         const hasTaskTier = Object.hasOwn(data, 'taskTier');
         const hasOrchMode = Object.hasOwn(data, 'orchestratorMode');
+        const hasMaxFanout = Object.hasOwn(data, 'maxFanout');
+        const normalizedMaxFanout = hasMaxFanout ? normalizeMaxFanout(data.maxFanout) : null;
         if (model !== 'auto' && !INVOCABLE_SUBAGENT_MODELS.has(model)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
         if (hasTaskTier && (typeof data.taskTier !== 'string' || !TASK_TIER_CHOICES.includes(data.taskTier))) reject(400, 'INVALID_TASK_TIER', '未知的任务规模档位。');
         if (hasOrchMode && (typeof data.orchestratorMode !== 'string' || !ORCHESTRATOR_MODE_CHOICES.includes(data.orchestratorMode))) {
           reject(400, 'INVALID_ORCHESTRATOR_MODE', '未知的原生编排共存策略。');
+        }
+        if (hasMaxFanout && !normalizedMaxFanout) {
+          reject(400, 'INVALID_MAX_FANOUT', '未知的单批并发上限。');
         }
         let settings;
         let savedOrchestratorMode;
@@ -405,6 +451,7 @@ function panelHandler({ preview, uiToken, actions }) {
           memorySettings = { model };
           if (hasTaskTier) previewTaskTier = data.taskTier;
           if (hasOrchMode) previewOrchestratorMode = data.orchestratorMode;
+          if (hasMaxFanout) previewMaxFanout = normalizedMaxFanout;
           settings = { model, taskTier: previewTaskTier };
           if (hasOrchMode) savedOrchestratorMode = previewOrchestratorMode;
         } else {
@@ -416,9 +463,32 @@ function panelHandler({ preview, uiToken, actions }) {
             const writtenOrch = await resolvedActions.writeOrchestratorModeSetting(data.orchestratorMode);
             savedOrchestratorMode = writtenOrch?.mode ?? data.orchestratorMode;
           }
+          if (hasMaxFanout) {
+            await resolvedActions.writeFanoutSetting(normalizedMaxFanout);
+          }
           settings = { model: savedModel.model, taskTier: savedTier?.tier ?? 'auto' };
         }
-        const responseBody = { ok: true, settings, overrides: await resolvedActions.panelModelOverrides() };
+        const fanoutSetting = preview
+          ? { maxFanout: previewMaxFanout }
+          : safeSync(() => resolvedActions.readFanoutSetting(), { maxFanout: 'auto' });
+        const fanoutInfo = preview
+          ? (previewMaxFanout === 'auto'
+            ? { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' }
+            : { cap: Number.parseInt(previewMaxFanout, 10), mode: 'fixed', source: 'panel', raw: previewMaxFanout })
+          : safeSync(() => resolvedActions.resolveFanoutCap(), { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' });
+        const rawOverrides = await resolvedActions.panelModelOverrides();
+        const responseBody = {
+          ok: true,
+          settings,
+          overrides: {
+            ...rawOverrides,
+            maxFanout: !preview && fanoutInfo?.source === 'env' ? fanoutInfo.raw : null,
+          },
+          maxFanout: normalizeMaxFanout(fanoutSetting?.maxFanout) ?? 'auto',
+          effectiveFanoutCap: fanoutInfo.cap,
+          fanoutMode: fanoutInfo.mode,
+          fanoutSource: fanoutInfo.source,
+        };
         if (hasOrchMode) responseBody.orchestratorMode = savedOrchestratorMode;
         json(res, 200, responseBody);
         return;

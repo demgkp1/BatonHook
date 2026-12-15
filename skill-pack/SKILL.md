@@ -37,7 +37,9 @@ description: >-
    structure / algorithm benchmark files (per-tier cap below), then stop
    writing peripheral files yourself.
 3. **Fan-out (`self`)**: in ONE turn, dispatch the remaining files to
-   workers in parallel with strictly disjoint file sets (include a
+   workers in parallel by independent module with strictly disjoint file
+   sets, avoiding fine-grained micro-splitting for trivial changes (default
+   model-driven concurrency with a safety cap of 10; include a
    `[SHARED-BRIEF]` block with locked interface signatures and benchmark
    line numbers so parallel workers stay aligned). Then end your turn and
    wait — never poll worker status.
@@ -52,17 +54,23 @@ Pick the tier from the task size (or the user's `[SCALE=S|M|L|XL]` marker):
 
 | Tier | Direct reads | Direct writes | Benchmark files | Fan-out | Batches/turn | Audit slices |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| S | 2 | 1 | 1 | <=2 | 1 | 6 |
-| M | 3 | 2 | 2 | <=5 | 1 | 10 |
-| L | 5 | 3 | 2 | <=5 | 2 | 14 |
-| XL | 8 | 4 | 2/batch | <=5 | 3 | 20 |
+| S | 2 | 1 | 1 | <=10 | 1 | 6 |
+| M | 3 | 2 | 2 | <=10 | 1 | 10 |
+| L | 5 | 3 | 2 | <=10 | 2 | 14 |
+| XL | 8 | 4 | 2/batch | <=10 | 3 | 20 |
 
-Benchmark discipline never widens with tier; L/XL gain volume through
-multiple batches, not bigger batches. High-risk paths (auth, payments,
-data migration, secrets/credentials, DB schema) get NO extra write quota,
-but their audit upgrades to full changed-line review. Non-high-risk glue
-edits (<=15 lines across <=2 files) and `[DIRECT]` single-turn user markers
-keep small tweaks moving without inflating batch overhead.
+Single-batch fan-out is model-driven per independent module with a default
+safety cap of 10 (avoid micro-splitting trivial edits; full hook runtimes
+allow panel overrides via `fanout-settings.json` as `auto(<=10)` or
+`5`/`8`/`10`/`12`/`16`, or `PRO_MAX_FANOUT`, and dynamically scale the
+audit slice cap to `max(tier_auditCap, fanout * 2)` while escalating
+`auto` tiers once on batch-count limits). Benchmark discipline never widens
+with tier; L/XL gain volume through multiple batches, not bigger batches.
+High-risk paths (auth, payments, data migration, secrets/credentials,
+DB schema) get NO extra write quota, but their audit upgrades to full
+changed-line review. Non-high-risk glue edits (<=15 lines across <=2
+files) and `[DIRECT]` single-turn user markers keep small tweaks moving
+without inflating batch overhead.
 
 ## 4. Dispatch templates (canonical — kept in sync with the repo SKILL.md)
 

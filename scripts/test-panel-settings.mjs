@@ -15,11 +15,12 @@ const state = path.join(tmp, 'state');
 const file = path.join(state, 'worker-settings.json');
 const tierFile = path.join(state, 'task-tier.json');
 const orchModeFile = path.join(state, 'orchestrator-mode.json');
+const fanoutFile = path.join(state, 'fanout-settings.json');
 const defaults = { model: 'auto' };
 const tierDefaults = { tier: 'auto' };
 const models = ['auto', 'flash_lite', 'flash', 'pro', 'inherit'];
 const taskTiers = ['auto', 'S', 'M', 'L', 'XL'];
-const envKeys = ['PRO_RESEARCH_MODEL', 'PRO_SELF_MODEL', 'PRO_WORKER_MODEL', 'PRO_HYDROGEN_ID', 'PRO_NATIVE_ORCHESTRATOR', 'PRO_ORCHESTRATOR_MODE'];
+const envKeys = ['PRO_RESEARCH_MODEL', 'PRO_SELF_MODEL', 'PRO_WORKER_MODEL', 'PRO_HYDROGEN_ID', 'PRO_NATIVE_ORCHESTRATOR', 'PRO_ORCHESTRATOR_MODE', 'PRO_MAX_FANOUT'];
 Object.assign(process.env, { PRO_STATE_DIR: state, ARGON_STATE_DIR: '', PRO_HARNESS: 'antigravity', PRO_MODE: 'enforce', PRO_NO_UPDATE_CHECK: '1', PRO_TEST: '', ARGON_TEST: '' });
 const {
   readPanelSettings,
@@ -28,6 +29,10 @@ const {
   writeTaskTierSetting,
   readOrchestratorModeSetting,
   writeOrchestratorModeSetting,
+  readFanoutSetting,
+  writeFanoutSetting,
+  resolveFanoutCap,
+  FANOUT_PANEL_CHOICES,
   ORCHESTRATOR_MODE_CHOICES,
   TASK_TIER_CHOICES,
   panelModelOverrides,
@@ -41,6 +46,7 @@ beforeEach(() => {
   fs.rmSync(file, { force: true });
   fs.rmSync(tierFile, { force: true });
   fs.rmSync(orchModeFile, { force: true });
+  fs.rmSync(fanoutFile, { force: true });
   // Keep SessionStart offline even if the developer has a real agy installed.
   fs.writeFileSync(CAPABILITIES_FILE, JSON.stringify({ detectedAt: Date.now(), hasHydrogen: true, cliProbeSucceeded: true }));
 });
@@ -310,5 +316,41 @@ test('a failed atomic rename for orchestratorMode throws, preserves the old sett
     assert.throws(() => writeOrchestratorModeSetting('coexist'), e => e === error);
   } finally { fs.renameSync = originalRename; }
   assert.equal(fs.readFileSync(orchModeFile, 'utf8'), previous);
+  assert(!fs.readdirSync(state).some(name => name.endsWith('.tmp')));
+});
+
+test('maxFanout settings accept auto or allowed integers, resolve env > panel > auto, and recover from damaged files', () => {
+  assert.deepEqual(FANOUT_PANEL_CHOICES, ['auto', '5', '8', '10', '12', '16']);
+  assert.deepEqual(readFanoutSetting(), { maxFanout: 'auto' });
+  assert.deepEqual(resolveFanoutCap({}), { cap: 10, mode: 'auto', source: 'auto', raw: 'auto' });
+  for (const choice of FANOUT_PANEL_CHOICES) {
+    assert.deepEqual(writeFanoutSetting(choice), { maxFanout: choice });
+    assert.deepEqual(readFanoutSetting(), { maxFanout: choice });
+  }
+  assert.deepEqual(writeFanoutSetting(12), { maxFanout: '12' });
+  assert.deepEqual(resolveFanoutCap({}), { cap: 12, mode: 'fixed', source: 'panel', raw: '12' });
+  assert.deepEqual(resolveFanoutCap({ PRO_MAX_FANOUT: '16' }), { cap: 16, mode: 'fixed', source: 'env', raw: '16' });
+  assert.deepEqual(resolveFanoutCap({ PRO_MAX_FANOUT: 'auto' }), { cap: 10, mode: 'auto', source: 'env', raw: 'auto' });
+  const original = fs.readFileSync(fanoutFile, 'utf8');
+  for (const bad of [null, undefined, 0, 7, 17, '', '0', '99', 'unlimited', {}, []]) {
+    assert.throws(() => writeFanoutSetting(bad), TypeError);
+    assert.equal(fs.readFileSync(fanoutFile, 'utf8'), original);
+  }
+  for (const damaged of ['{broken', 'null', '[]', '{}', '{"maxFanout":"99"}', '{"maxFanout":"5","extra":1}']) {
+    fs.writeFileSync(fanoutFile, damaged);
+    assert.deepEqual(readFanoutSetting(), { maxFanout: 'auto' });
+  }
+});
+
+test('a failed atomic rename for maxFanout throws, preserves the old setting and cleans up the temp file', () => {
+  writeFanoutSetting('12');
+  const previous = fs.readFileSync(fanoutFile, 'utf8');
+  const error = Object.assign(new Error('simulated failed rename'), { code: 'EPERM' });
+  const originalRename = fs.renameSync;
+  try {
+    fs.renameSync = () => { throw error; };
+    assert.throws(() => writeFanoutSetting('16'), e => e === error);
+  } finally { fs.renameSync = originalRename; }
+  assert.equal(fs.readFileSync(fanoutFile, 'utf8'), previous);
   assert(!fs.readdirSync(state).some(name => name.endsWith('.tmp')));
 });

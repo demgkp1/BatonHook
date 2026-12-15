@@ -5,6 +5,7 @@
   const $ = id => document.getElementById(id);
   const MODELS = ['auto', 'flash_lite', 'flash', 'pro', 'inherit'];
   const TASK_TIERS = ['auto', 'S', 'M', 'L', 'XL'];
+  const MAX_FANOUT_CHOICES = ['auto', '5', '8', '10', '12', '16'];
   const ORCH_MODES = ['coexist', 'lite-full'];
   const INSTALL_KIND_KEYS = {
     global: 'installKind.global',
@@ -51,6 +52,7 @@
   const text = value => typeof value === 'string' && value.trim() !== '';
   const isModel = model => typeof model === 'string' && MODELS.includes(model);
   const isTaskTier = tier => typeof tier === 'string' && TASK_TIERS.includes(tier);
+  const isMaxFanout = value => typeof value === 'string' && MAX_FANOUT_CHOICES.includes(value);
   const isOrchMode = mode => typeof mode === 'string' && ORCH_MODES.includes(mode);
   const isOverride = model => model === null || (model !== 'auto' && isModel(model));
   const versionLabel = version => /^v/i.test(version) ? version : `v${version}`;
@@ -58,6 +60,7 @@
 
   const modelRadios = () => [...document.querySelectorAll('input[name="model"]')];
   const tierRadios = () => [...document.querySelectorAll('input[name="taskTier"]')];
+  const fanoutRadios = () => [...document.querySelectorAll('input[name="maxFanout"]')];
   const orchModeButtons = () => [...document.querySelectorAll('#orchestrator-mode button[data-orch-mode]')];
   const roiScopeButtons = () => [...document.querySelectorAll('#roi-scope button[data-roi-scope]')];
   const thumbRafs = new WeakMap();
@@ -122,6 +125,7 @@
   function syncAllThumbs() {
     syncSegmentedThumb($('model'));
     syncSegmentedThumb($('task-tier'));
+    syncSegmentedThumb($('max-fanout'));
   }
 
   function valid(flag) {
@@ -154,9 +158,33 @@
   function readSettings(data) {
     const model = data?.settings?.model;
     const taskTier = data?.settings?.taskTier;
-    const { research, self } = data?.overrides ?? {};
+    const { research, self, maxFanout: maxFanoutOverride = null } = data?.overrides ?? {};
     valid(isModel(model) && isTaskTier(taskTier) && isOverride(research) && isOverride(self));
-    return { settings: { model, taskTier }, overrides: { research, self } };
+    const rawFanout = typeof data?.maxFanout === 'number'
+      ? String(data.maxFanout)
+      : (typeof data?.maxFanout === 'string' ? data.maxFanout.trim().toLowerCase() : 'auto');
+    const maxFanout = isMaxFanout(rawFanout) ? rawFanout : 'auto';
+    const effectiveFanoutCap = Number.isInteger(data?.effectiveFanoutCap)
+      ? data.effectiveFanoutCap
+      : (maxFanout === 'auto' ? 10 : Number.parseInt(maxFanout, 10));
+    const fanoutMode = data?.fanoutMode === 'fixed' || data?.fanoutMode === 'auto'
+      ? data.fanoutMode
+      : (maxFanout === 'auto' ? 'auto' : 'fixed');
+    const fanoutSource = ['auto', 'panel', 'env'].includes(data?.fanoutSource)
+      ? data.fanoutSource
+      : (maxFanout === 'auto' ? 'auto' : 'panel');
+    return {
+      settings: { model, taskTier },
+      overrides: {
+        research,
+        self,
+        maxFanout: text(maxFanoutOverride) ? maxFanoutOverride.trim() : null,
+      },
+      maxFanout,
+      effectiveFanoutCap,
+      fanoutMode,
+      fanoutSource,
+    };
   }
 
   async function request(path, body) {
@@ -205,6 +233,7 @@
     if (!state || !draft) return 0;
     return Number(draft.model !== state.settings.model)
       + Number(draft.taskTier !== state.settings.taskTier)
+      + Number(draft.maxFanout !== state.maxFanout)
       + Number(draft.orchestratorMode !== state.orchestratorMode);
   };
   const isDirty = () => dirtyCount() > 0;
@@ -258,12 +287,19 @@
         ? t('effective.tierAuto', { tier: 'M' })
         : t('effective.tierFixed', { tier: state.settings.taskTier });
 
+    const envFanout = text(state.overrides?.maxFanout) ? state.overrides.maxFanout : null;
+    const fanoutPart = envFanout
+      ? t('effective.fanoutEnv', { cap: state.effectiveFanoutCap ?? envFanout })
+      : state.maxFanout === 'auto'
+        ? t('effective.fanoutAuto', { cap: state.effectiveFanoutCap ?? 10 })
+        : t('effective.fanoutFixed', { cap: state.effectiveFanoutCap ?? state.maxFanout });
+
     let guardKey = 'effective.guardNormal';
     if (guard.mode === 'off') guardKey = 'effective.guardOff';
     else if (guard.mode === 'shadow') guardKey = 'effective.guardShadow';
     else if (guard.lite) guardKey = 'effective.guardLite';
 
-    write('effective-policy', t('effective.policyLine', { tierPart, guardPart: t(guardKey) }));
+    write('effective-policy', t('effective.policyLine', { tierPart, fanoutPart, guardPart: t(guardKey) }));
 
     const orch = state.orchestrator;
     const orchActive = Boolean(orch?.active || guard.lite);
@@ -452,17 +488,42 @@
     write('task-tier-desc', t(TIER_DESC_KEYS[draft.taskTier]));
   }
 
+  function renderMaxFanoutDesc() {
+    if (!state || !draft) {
+      write('max-fanout-desc', t('maxFanout.desc.pending'));
+      return;
+    }
+    const envFanout = text(state.overrides?.maxFanout) ? state.overrides.maxFanout : null;
+    if (envFanout) {
+      const desc = envFanout === 'auto'
+        ? t('maxFanout.desc.auto', { cap: state.effectiveFanoutCap ?? 10 })
+        : t('maxFanout.desc.fixed', { cap: state.effectiveFanoutCap ?? envFanout });
+      write('max-fanout-desc', t('maxFanout.desc.envOverride', { value: envFanout, desc }));
+      return;
+    }
+    if (draft.maxFanout === 'auto') {
+      write('max-fanout-desc', t('maxFanout.desc.auto', { cap: 10 }));
+      return;
+    }
+    write('max-fanout-desc', t('maxFanout.desc.fixed', { cap: draft.maxFanout }));
+  }
+
   function renderOverrides() {
     if (!state) {
       $('override-badge').hidden = $('override-note').hidden = $('override-banner').hidden = true;
       return;
     }
-    const items = formatOverrideList();
-    const hasModelOverrides = items.length > 0;
+    const modelItems = formatOverrideList();
+    const fanoutOverride = text(state.overrides?.maxFanout) ? state.overrides.maxFanout : null;
+    const items = [
+      modelItems,
+      fanoutOverride && t('override.maxFanout', { value: fanoutOverride }),
+    ].filter(Boolean).join(lang === 'zh-CN' ? '、' : ', ');
+    const hasBannerOverrides = items.length > 0;
     const hasTierOverride = text(state.guard?.taskTierOverride);
-    $('override-badge').hidden = !(hasModelOverrides || hasTierOverride || state.guard?.lite);
-    $('override-note').hidden = $('override-banner').hidden = !hasModelOverrides;
-    if (hasModelOverrides) {
+    $('override-badge').hidden = !(hasBannerOverrides || hasTierOverride || state.guard?.lite);
+    $('override-note').hidden = $('override-banner').hidden = !hasBannerOverrides;
+    if (hasBannerOverrides) {
       write('override-banner', t('override.banner', { items }));
       write('override-note', t('override.note', { items }));
     }
@@ -538,6 +599,10 @@
       radio.disabled = !canEdit;
       radio.checked = !!draft && radio.value === draft.taskTier;
     }
+    for (const radio of fanoutRadios()) {
+      radio.disabled = !canEdit;
+      radio.checked = !!draft && radio.value === draft.maxFanout;
+    }
     for (const btn of orchModeButtons()) {
       btn.disabled = !canEdit;
       btn.setAttribute('aria-pressed', String(!!draft && btn.dataset.orchMode === draft.orchestratorMode));
@@ -557,6 +622,7 @@
     renderEffectiveStatus();
     renderModelDesc();
     renderTaskTierDesc();
+    renderMaxFanoutDesc();
     renderOrchModeDesc();
     renderTelemetry();
     renderEmergency();
@@ -566,7 +632,7 @@
     $('reload-lock-hint').hidden = !updatedLocked;
     if (updatedLocked) write('reload-lock-hint', t('lock.reloadRequired'));
 
-    $('reset').disabled = !canEdit || (draft?.model === 'auto' && draft?.taskTier === 'auto');
+    $('reset').disabled = !canEdit || (draft?.model === 'auto' && draft?.taskTier === 'auto' && draft?.maxFanout === 'auto');
     $('discard').disabled = !canEdit || !dirty;
     $('save').disabled = !canEdit || !dirty;
     $('save-label').textContent = t(busy === 'save' ? 'action.saving' : 'action.save');
@@ -693,7 +759,7 @@
         lockHealth: data.lockHealth || null,
         telemetry: data.telemetry || null,
       };
-      draft = { ...config.settings, orchestratorMode: state.orchestratorMode };
+      draft = { ...config.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
       $('connection').hidden = true;
       settingsStatus = null;
       emergencyStatus = null;
@@ -759,6 +825,12 @@
     settingsStatus = null;
     render();
   });
+  $('max-fanout').addEventListener('change', e => {
+    if (!editable() || !isMaxFanout(e.target?.value)) return;
+    draft = { ...draft, maxFanout: e.target.value };
+    settingsStatus = null;
+    render();
+  });
   for (const btn of orchModeButtons()) {
     btn.addEventListener('click', () => {
       const next = btn.dataset.orchMode;
@@ -778,13 +850,13 @@
   }
   $('reset').addEventListener('click', () => {
     if (!editable()) return;
-    draft = { model: 'auto', taskTier: 'auto', orchestratorMode: state.orchestratorMode };
+    draft = { model: 'auto', taskTier: 'auto', maxFanout: 'auto', orchestratorMode: state.orchestratorMode };
     settingsStatus = isDirty() ? null : { key: 'feedback.resetClean', tone: '' };
     render();
   });
   $('discard').addEventListener('click', () => {
     if (!editable()) return;
-    draft = { ...state.settings, orchestratorMode: state.orchestratorMode };
+    draft = { ...state.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
     settingsStatus = { key: 'feedback.discarded', tone: '' };
     render();
     const checked = modelRadios().find(r => r.checked) || modelRadios()[0];
@@ -800,6 +872,7 @@
         csrfToken: state.csrfToken,
         model: draft.model,
         taskTier: draft.taskTier,
+        maxFanout: draft.maxFanout,
       };
       if (draft.orchestratorMode !== state.orchestratorMode) {
         payload.orchestratorMode = draft.orchestratorMode;
@@ -810,7 +883,7 @@
       if (isOrchMode(resData.orchestratorMode)) {
         state.orchestratorMode = resData.orchestratorMode;
       }
-      draft = { ...config.settings, orchestratorMode: state.orchestratorMode };
+      draft = { ...config.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
       settingsStatus = { key: standalone ? 'feedback.savedPreview' : 'feedback.saved', tone: 'ok' };
     } catch (err) {
       settingsStatus = { key: 'feedback.saveFailed', error: toErrorInfo(err), tone: 'error' };
@@ -917,6 +990,7 @@
     const segObserver = new ResizeObserver(() => syncAllThumbs());
     if ($('model')) segObserver.observe($('model'));
     if ($('task-tier')) segObserver.observe($('task-tier'));
+    if ($('max-fanout')) segObserver.observe($('max-fanout'));
   }
   document.fonts?.ready?.then(() => syncAllThumbs()).catch(() => {});
 

@@ -37,8 +37,8 @@ const PERMISSION_EVENTS = new Set([
 const NON_PERMISSION_EVENTS = new Set(['sessionStart', 'afterFileEdit', 'stop']);
 const emit = (value) => process.stdout.write(JSON.stringify(value));
 
-const TOKEN_TTL_MS = 5_000;
-const TOKEN_MAX_ITEMS = 20;
+const TOKEN_TTL_MS = 8_000;
+const TOKEN_MAX_ITEMS = 64;
 
 function inferEvent(rawObj) {
   if (rawObj && typeof rawObj === 'object' && !Array.isArray(rawObj) &&

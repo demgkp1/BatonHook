@@ -108,6 +108,27 @@
           </div>
         </fieldset>
 
+        <fieldset class="control-fieldset" id="max-fanout-fieldset">
+          <legend class="sr-only" id="max-fanout-legend" data-i18n="maxFanout.label">单批并发</legend>
+          <div class="row-grid control-row">
+            <div class="row-label">
+              <span class="section-label" id="max-fanout-label" aria-hidden="true" data-i18n="maxFanout.label">单批并发</span>
+            </div>
+            <div class="row-body">
+              <div class="segmented" id="max-fanout" role="radiogroup" aria-labelledby="max-fanout-legend" aria-describedby="max-fanout-desc">
+                <span class="seg-thumb" aria-hidden="true"></span>
+                <label class="seg-option"><input type="radio" name="maxFanout" value="auto" disabled><span class="seg-face" data-i18n="maxFanout.seg.auto">自动 (≤10)</span></label>
+                <label class="seg-option"><input type="radio" name="maxFanout" value="5" disabled><span class="seg-face">5</span></label>
+                <label class="seg-option"><input type="radio" name="maxFanout" value="8" disabled><span class="seg-face">8</span></label>
+                <label class="seg-option"><input type="radio" name="maxFanout" value="10" disabled><span class="seg-face">10</span></label>
+                <label class="seg-option"><input type="radio" name="maxFanout" value="12" disabled><span class="seg-face">12</span></label>
+                <label class="seg-option"><input type="radio" name="maxFanout" value="16" disabled><span class="seg-face">16</span></label>
+              </div>
+              <p class="control-desc" id="max-fanout-desc" data-i18n="maxFanout.desc.pending">待读取</p>
+            </div>
+          </div>
+        </fieldset>
+
         <fieldset class="control-fieldset" id="orchestrator-mode-fieldset">
           <legend class="sr-only" id="orchestrator-mode-legend" data-i18n="orchMode.label">编排共存</legend>
           <div class="row-grid control-row">
@@ -134,6 +155,7 @@
             <p data-i18n="policy.modelNote">实际模型与可用档位取决于账户权限和宿主版本；主模型自动选择子代理类型，无需手选角色。</p>
             <p><span data-i18n="policy.part1">原生 Orchestrator 自行派单，不使用面板档位。普通会话先使用角色环境变量（</span><code>PRO_RESEARCH_MODEL</code> / <code>PRO_SELF_MODEL</code><span data-i18n="policy.part2">），再使用 </span><code>PRO_WORKER_MODEL</code><span data-i18n="policy.part3">，然后才使用面板档位。选择自动时，有效的 </span><code>PRO_HYDROGEN_ID</code><span data-i18n="policy.part4"> 优先于默认策略。</span></p>
             <p><span data-i18n="policy.tierPrefix">单轮 </span><code>[SCALE=X]</code><span data-i18n="policy.tierMid"> 与 </span><code>PRO_TASK_TIER</code><span data-i18n="policy.tierSuffix"> 环境变量优先于面板任务规模设置。</span></p>
+            <p><span data-i18n="policy.fanoutPrefix">环境变量 </span><code>PRO_MAX_FANOUT</code><span data-i18n="policy.fanoutSuffix">（auto 或 1–16）优先于面板单批并发设置。</span></p>
             <p id="override-note" hidden></p>
             <div class="policy-actions">
               <button class="button quiet small" type="button" id="reset" title="保存后生效" data-i18n-title="action.resetTitle" disabled><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span data-i18n="action.reset">恢复全部为自动</span></button>

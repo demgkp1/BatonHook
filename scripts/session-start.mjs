@@ -11,7 +11,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { PLUGIN_DIR, PLUGIN_VERSION, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getHarness, isSubAgent, lastUserInput, logDecision, output, pruneStaleSessions, readPayload, readUpdateNotice, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
+import { PLUGIN_DIR, PLUGIN_VERSION, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getHarness, isSubAgent, lastUserInput, logDecision, output, pruneStaleSessions, readPayload, readUpdateNotice, resolveFanoutCap, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
 
 const RULES = '[Pro-Flash Orchestrator Active]';
 const DOCTOR = fs.existsSync(path.join(PLUGIN_DIR, 'scripts', 'doctor.mjs'))
@@ -58,7 +58,8 @@ if (mode === 'off') {
     input: lastUserInput(payload),
     changedFiles: countChangedFiles(workspace),
   });
-  const limits = tierLimits(tierInfo.tier, strategy);
+  const fanoutInfo = resolveFanoutCap();
+  const limits = tierLimits(tierInfo.tier, strategy, fanoutInfo.cap);
   const reads = limits.directRead;
   const writes = limits.directWrite;
   updateSession(payload.conversationId || 'unknown', (state) => {
@@ -66,6 +67,8 @@ if (mode === 'off') {
     state.taskTier = tierInfo.tier;
     state.tierSource = tierInfo.source;
     state.tierEscalated = false;
+    state.fanoutCap = fanoutInfo.cap;
+    state.fanoutMode = fanoutInfo.mode;
     state.maxReadsAllowed = state.phase === 'audit' ? Math.max(reads, state.maxReadsAllowed || reads) : reads;
     state.nativeOrchestrator = native;
     state.nativeOrchestratorSource = orchSource;
@@ -116,11 +119,14 @@ if (mode === 'off') {
     : native
       ? `策略：${strategy}；原生 Orchestrator 自主决定子代理模型，Hook 保留契约注入、防嵌套与轮询拦截。`
       : `策略：${strategy}；推荐 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}")${hasInherit ? `（继承主会话的 ${inheritTarget}）` : ''}。`) + proGate;
+  const fanoutText = fanoutInfo.mode === 'auto'
+    ? `单批并发：模型自主（安全硬顶 ${fanoutInfo.cap}，按独立模块合理拆分，避免细碎拆单）`
+    : `单批并发上限：${fanoutInfo.cap}（${fanoutInfo.source === 'env' ? '环境变量覆盖' : '面板固定'}）`;
   const policyText = coexist
-    ? '已自动识别 AGY 原生 Orchestrator（共存增强模式 `coexist`）：放行主控写码、原生路由与多批次派发；保留探索期 `research` 卸载、大文件防洪、并行文件互斥锁与死循环熔断。'
+    ? `已自动识别 AGY 原生 Orchestrator（共存增强模式 \`coexist\`）：放行主控写码、原生路由与多批次派发；保留探索期 \`research\` 卸载、大文件防洪、并行文件互斥锁与死循环熔断。${fanoutText}。`
     : native
-      ? 'Lite Guard Mode：文件数量限制豁免，保留切片、命令、防嵌套与派单契约。'
-      : `主模型普通读取配额 ${reads} 个文件，源码直改上限 ${writes} 个文件；Audit 切片额度另行计算。任务规模档位：${tierInfo.tier}（${tierInfo.source === 'explicit' ? '显式指定' : '自动判定'}）。`;
+      ? `Lite Guard Mode：文件数量限制豁免，保留切片、命令、防嵌套与派单契约。${fanoutText}。`
+      : `主模型普通读取配额 ${reads} 个文件，源码直改上限 ${writes} 个文件；Audit 切片额度另行计算。任务规模档位：${tierInfo.tier}（${tierInfo.source === 'explicit' ? '显式指定' : '自动判定'}）。${fanoutText}。`;
   card += `\n\n${routing}\n\n${policyText}`;
   const updateNotice = readUpdateNotice(payload);
   if (updateNotice) {

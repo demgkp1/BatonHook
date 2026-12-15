@@ -428,8 +428,8 @@ try {
       assert.equal(fs.readFileSync(SPAWN_FILE, 'utf8'), before);
     } finally { releaseLock(SPAWN_LOCK); }
   });
-  await test('reads, writes and elapsed time cannot reset the five-spawn turn quota', () => {
-    for (let i = 0; i < 5; i += 1) assert.equal(decision(hook('guard-subagent.mjs', dispatch('quota-main'), 'quota')), 'allow');
+  await test('reads, writes and elapsed time cannot reset the ten-spawn turn quota', () => {
+    for (let i = 0; i < 10; i += 1) assert.equal(decision(hook('guard-subagent.mjs', dispatch('quota-main'), 'quota')), 'allow');
     assert.equal(decision(hook('guard-subagent.mjs', dispatch('quota-main'), 'quota')), 'deny');
     hook('guard-read-file.mjs', base('quota-main', { toolCall: { name: 'read_file', args: { Path: small, StartLine: 1, EndLine: 1 } } }), 'quota');
     hook('guard-write-file.mjs', base('quota-main', { toolCall: { name: 'write_file', args: { Path: small } } }), 'quota');
@@ -437,26 +437,26 @@ try {
     current.lastSpawnAt = Date.now() - 60000;
     seed('quota', 'quota-main', current);
     assert.equal(decision(hook('guard-subagent.mjs', dispatch('quota-main'), 'quota')), 'deny');
-    assert.equal(state('quota', 'quota-main').currentBatchSpawns, 5);
+    assert.equal(state('quota', 'quota-main').currentBatchSpawns, 10);
     assert.equal(decision(hook('guard-subagent.mjs', dispatch('quota-main', { lastUserInput: 'new user task' }), 'quota')), 'allow');
     assert.equal(state('quota', 'quota-main').currentBatchSpawns, 1);
   });
   await test('identical user prompts still start a fresh quota via UserPromptSubmit', () => {
-    for (let i = 0; i < 5; i += 1) hook('guard-subagent.mjs', dispatch('repeat-main'), 'repeat');
+    for (let i = 0; i < 10; i += 1) hook('guard-subagent.mjs', dispatch('repeat-main'), 'repeat');
     hook('pre-invocation.mjs', { hook_event_name: 'UserPromptSubmit', session_id: 'repeat-main', prompt: 'implement modules' }, 'repeat');
     assert.equal(decision(hook('guard-subagent.mjs', dispatch('repeat-main'), 'repeat')), 'allow');
     assert.equal(state('repeat', 'repeat-main').currentBatchSpawns, 1);
   });
   await test('explicit turn IDs reset the quota without a prompt change', () => {
-    for (let i = 0; i < 5; i += 1) hook('guard-subagent.mjs', dispatch('turn-main', { turnId: 'one' }), 'turns');
+    for (let i = 0; i < 10; i += 1) hook('guard-subagent.mjs', dispatch('turn-main', { turnId: 'one' }), 'turns');
     assert.equal(decision(hook('guard-subagent.mjs', dispatch('turn-main', { turnId: 'one' }), 'turns')), 'deny');
     assert.equal(decision(hook('guard-subagent.mjs', dispatch('turn-main', { turnId: 'two' }), 'turns')), 'allow');
   });
-  await test('concurrent dispatch hooks share the same five-spawn quota', async () => {
-    const payload = dispatch('concurrent-main');
-    const jobs = Array.from({ length: 8 }, () => new Promise((resolve, reject) => {
+  await test('concurrent dispatch hooks share the default ten-spawn quota and respect PRO_MAX_FANOUT=5', async () => {
+    const spawnBatch = (name, conv, total, env = {}) => Promise.all(Array.from({ length: total }, () => new Promise((resolve, reject) => {
+      const payload = dispatch(conv);
       const child = spawn(process.execPath, [path.join(ROOT, 'scripts', 'guard-subagent.mjs')], {
-        env: { ...process.env, PRO_STATE_DIR: stateDir('concurrent-quota'), PRO_MODE: 'enforce' },
+        env: { ...process.env, PRO_STATE_DIR: stateDir(name), PRO_MODE: 'enforce', ...env },
         stdio: ['pipe', 'pipe', 'inherit'],
       });
       let stdout = '';
@@ -467,11 +467,17 @@ try {
         catch (error) { reject(error); }
       });
       child.stdin.end(JSON.stringify(payload));
-    }));
-    const decisions = await Promise.all(jobs);
-    assert.equal(decisions.filter((value) => value === 'allow').length, 5);
-    assert.equal(decisions.filter((value) => value === 'deny').length, 3);
-    assert.equal(state('concurrent-quota', 'concurrent-main').currentBatchSpawns, 5);
+    })));
+
+    const decisions10 = await spawnBatch('concurrent-quota', 'concurrent-main', 12);
+    assert.equal(decisions10.filter((value) => value === 'allow').length, 10);
+    assert.equal(decisions10.filter((value) => value === 'deny').length, 2);
+    assert.equal(state('concurrent-quota', 'concurrent-main').currentBatchSpawns, 10);
+
+    const decisions5 = await spawnBatch('concurrent-quota-5', 'concurrent-main-5', 8, { PRO_MAX_FANOUT: '5' });
+    assert.equal(decisions5.filter((value) => value === 'allow').length, 5);
+    assert.equal(decisions5.filter((value) => value === 'deny').length, 3);
+    assert.equal(state('concurrent-quota-5', 'concurrent-main-5').currentBatchSpawns, 5);
   });
   await test('Out-String -Stream, pager and unbounded tail pipelines do not bypass large-file checks', () => {
     for (const pipe of ['Out-String -Stream', 'more', 'tail -n +1', 'tail -f', 'head -n -1']) {
@@ -515,6 +521,27 @@ try {
       `Get-Content "${mode}" > ('mode' + '.json')`,
       `Get-Content "${mode}"; Set-Content "${mode}" '{}'`,
       `echo "$(Set-Content '${mode}' '{}')"`, `node -e 'write("${mode}")'`,
+    ]) {
+      assert.equal(decision(command(cmd)), 'deny', cmd);
+      assert.equal(decision(command(cmd, {}, { parentConversationId: 'parent' })), 'deny', cmd);
+    }
+  });
+  await test('fanout-settings.json is S1-protected against write-file and shell tampering', () => {
+    const fanoutFile = path.join(stateDir('protected-fanout'), 'fanout-settings.json');
+    for (const operation of ['Update File:', 'Add File:', 'Delete File:', 'Move to:']) {
+      const input = `*** Begin Patch\n*** Update File: ${small}\n${operation === 'Move to:' ? '' : '@@\n-old\n+new\n'}*** ${operation} ${fanoutFile}\n*** End Patch`;
+      assert.equal(decision(hook('guard-write-file.mjs', patchPayload(input), 'protected-fanout')), 'deny');
+    }
+    const writePayload = { hook_event_name: 'PreToolUse', session_id: 'write-fanout', tool_name: 'Write', tool_input: { file_path: fanoutFile, content: '{"maxFanout":"16"}' } };
+    assert.equal(decision(hook('guard-write-file.mjs', writePayload, 'protected-fanout')), 'deny');
+    assert.equal(fs.existsSync(fanoutFile), false);
+
+    const cmdFanoutFile = path.join(stateDir('command'), 'fanout-settings.json');
+    for (const cmd of [
+      `echo '{"maxFanout":"16"}' > "${cmdFanoutFile}"`,
+      `Set-Content "${cmdFanoutFile}" '{"maxFanout":"16"}'`,
+      `tee "${cmdFanoutFile}"`,
+      `Remove-Item "${cmdFanoutFile}"`,
     ]) {
       assert.equal(decision(command(cmd)), 'deny', cmd);
       assert.equal(decision(command(cmd, {}, { parentConversationId: 'parent' })), 'deny', cmd);

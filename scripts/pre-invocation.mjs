@@ -28,6 +28,7 @@ import {
   readSession,
   readTail,
   recordMetric,
+  resolveFanoutCap,
   resolveTaskTier,
   setContext,
   targetWorkerModel,
@@ -236,6 +237,10 @@ if (mode === 'off') {
     const nativeReadExempt = orch.active && orch.policy === 'lite-full';
     const nativeWriteExempt = orch.active;
 
+    const fanoutInfo = resolveFanoutCap();
+    state.fanoutCap = fanoutInfo.cap;
+    state.fanoutMode = fanoutInfo.mode;
+
     if (isNewUserTurn) {
       state.lastUserInput = userInput;
       state.lastUserTurnId = turnId;
@@ -265,7 +270,7 @@ if (mode === 'off') {
         state.batchStarted = false;
         state.batchesUsed = 0;
         state.benchmarkWrites = [];
-        state.maxReadsAllowed = tierLimits(resolvedTier.tier, strategy).directRead;
+        state.maxReadsAllowed = tierLimits(resolvedTier.tier, strategy, fanoutInfo.cap).directRead;
         state.phase = 'explore';
         state.auditSliceQuota = 0;
         state.auditPendingWakeup = false;
@@ -286,14 +291,14 @@ if (mode === 'off') {
     }
     if (state.strategy !== strategy && state.phase !== 'audit') {
       state.maxReadsAllowed = state.taskTier
-        ? tierLimits(state.taskTier, strategy).directRead : baseReads;
+        ? tierLimits(state.taskTier, strategy, fanoutInfo.cap).directRead : baseReads;
     }
     state.strategy = strategy;
     state.lastInvocationNum = invocationNum;
 
     // Effective thresholds for this invocation: tier values when a tier has
     // been resolved for the session, legacy constants otherwise.
-    const limits = state.taskTier ? tierLimits(state.taskTier, strategy) : null;
+    const limits = state.taskTier ? tierLimits(state.taskTier, strategy, fanoutInfo.cap) : null;
     const effReads = limits ? limits.directRead : baseReads;
     const effWrites = limits ? limits.directWrite : writeLimit;
 

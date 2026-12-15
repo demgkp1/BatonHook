@@ -139,9 +139,8 @@ await test('oversized read is denied via beforeReadFile, small read allowed', ()
   assert.equal(allowed.permission, 'allow');
 });
 
-await test('fan-out cap: the 6th subagentStart in one generation is denied', () => {
-  // Resolve an M tier for this conversation first (fan-out 5); a one-file
-  // prompt would legitimately resolve to S with a fan-out cap of 2.
+await test('fan-out cap: the 11th subagentStart in one generation is denied', () => {
+  // Default safety cap is 10 per batch (independent of task tier).
   const promptOut = run('scripts/cursor-hook.mjs', base('beforeSubmitPrompt', {
     conversation_id: 'conv-fanout', prompt: 'implement the feature',
   }));
@@ -152,10 +151,10 @@ await test('fan-out cap: the 6th subagentStart in one generation is denied', () 
     task: 'bounded work ' + i, parent_conversation_id: 'conv-fanout',
     subagent_model: 'inherit',
   });
-  for (let i = 1; i <= 5; i += 1) {
+  for (let i = 1; i <= 10; i += 1) {
     assert.equal(run('scripts/cursor-hook.mjs', payload(i)).permission, 'allow', 'spawn ' + i);
   }
-  assert.equal(run('scripts/cursor-hook.mjs', payload(6)).permission, 'deny');
+  assert.equal(run('scripts/cursor-hook.mjs', payload(11)).permission, 'deny');
 });
 
 await test('afterFileEdit records observed edits for audit accounting', () => {
@@ -268,7 +267,7 @@ await test('preToolUse(Task) + subagentStart pair counts currentBatchSpawns once
     conversation_id: conv, prompt: 'implement the feature',
   })).continue, true);
 
-  for (let i = 1; i <= 5; i += 1) {
+  for (let i = 1; i <= 10; i += 1) {
     assert.equal(run('scripts/cursor-hook.mjs', base('preToolUse', {
       conversation_id: conv,
       tool_name: 'Task',
@@ -294,6 +293,37 @@ await test('preToolUse(Task) + subagentStart pair counts currentBatchSpawns once
     tool_name: 'Task',
     tool_input: { subagent_type: 'generalPurpose', prompt: 'overflow' },
   })).permission, 'deny');
+});
+
+await test('12 batched preToolUse(Task) + subagentStart dedup without overflowing TOKEN_MAX_ITEMS=64', () => {
+  const conv = 'conv-spawn-dedup-12';
+  const env16 = { ...ENV, PRO_MAX_FANOUT: '16' };
+  assert.equal(run('scripts/cursor-hook.mjs', base('beforeSubmitPrompt', {
+    conversation_id: conv, prompt: 'implement 12 modules',
+  }), env16).continue, true);
+
+  for (let i = 1; i <= 12; i += 1) {
+    assert.equal(run('scripts/cursor-hook.mjs', base('preToolUse', {
+      conversation_id: conv,
+      tool_name: 'Task',
+      tool_input: { subagent_type: 'generalPurpose', prompt: 'parallel module ' + i },
+    }), env16).permission, 'allow', 'batched preToolUse ' + i);
+  }
+  assert.equal(readSession(conv).currentBatchSpawns, 12);
+  assert.equal(readSession(conv).pendingCursorSubagents.length, 12);
+
+  for (let i = 1; i <= 12; i += 1) {
+    assert.equal(run('scripts/cursor-hook.mjs', base('subagentStart', {
+      conversation_id: conv,
+      parent_conversation_id: conv,
+      subagent_id: 'sub-12-' + i,
+      subagent_type: 'generalPurpose',
+      task: 'parallel module ' + i,
+      subagent_model: 'inherit',
+    }), env16).permission, 'allow', 'batched subagentStart ' + i);
+  }
+  assert.equal(readSession(conv).currentBatchSpawns, 12);
+  assert.equal(readSession(conv).pendingCursorSubagents.length, 0);
 });
 
 await test('preToolUse(Shell) + beforeShellExecution records subagent command once', () => {
@@ -400,10 +430,10 @@ await test('deny responses from beforeReadFile and subagentStart include agent_m
     task: 'work ' + i,
     subagent_model: 'inherit',
   });
-  for (let i = 1; i <= 5; i += 1) {
+  for (let i = 1; i <= 10; i += 1) {
     assert.equal(run('scripts/cursor-hook.mjs', subPayload(i)).permission, 'allow');
   }
-  const subDenied = run('scripts/cursor-hook.mjs', subPayload(6));
+  const subDenied = run('scripts/cursor-hook.mjs', subPayload(11));
   assert.equal(subDenied.permission, 'deny');
   assert.ok(subDenied.user_message);
   assert.equal(subDenied.agent_message, subDenied.user_message);

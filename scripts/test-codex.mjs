@@ -129,7 +129,7 @@ await test('parallel native parent tool correlations share one spawn batch',asyn
 await test('spawn quota is isolated per session and resets on the next user turn',()=>{
  for(const session_id of ['quota-a','quota-b']) {
   call('UserPromptSubmit',{session_id,turn_id:'turn-a',prompt:'dispatch batch'});
-  for(let i=0;i<5;i++)assert(!denied(call('PreToolUse',{session_id,turn_id:'turn-a',tool_name:'collaboration.spawn_agent',tool_input:{message:'task '+i}})));
+  for(let i=0;i<10;i++)assert(!denied(call('PreToolUse',{session_id,turn_id:'turn-a',tool_name:'collaboration.spawn_agent',tool_input:{message:'task '+i}})));
   assert(denied(call('PreToolUse',{session_id,turn_id:'turn-a',tool_name:'collaboration.spawn_agent',tool_input:{message:'overflow'}})));
  }
  call('UserPromptSubmit',{session_id:'quota-a',turn_id:'turn-b',prompt:'next batch'});
@@ -149,7 +149,7 @@ await test('flattened native tool names enforce model contract context and recur
 await test('flattened spawn does not bypass verification or per-turn quota',()=>{
  clearProof();assert(denied(call('PreToolUse',{session_id:'flat-unverified',tool_name:'collaborationspawn_agent',tool_input:{message:'work'}})));proof();
  call('UserPromptSubmit',{session_id:'flat-quota',prompt:'bounded batch'});
- for(let i=0;i<5;i++)assert(!denied(call('PreToolUse',{session_id:'flat-quota',tool_name:'collaborationspawn_agent',tool_input:{message:'task '+i}})));
+ for(let i=0;i<10;i++)assert(!denied(call('PreToolUse',{session_id:'flat-quota',tool_name:'collaborationspawn_agent',tool_input:{message:'task '+i}})));
  assert(denied(call('PreToolUse',{session_id:'flat-quota',tool_name:'collaborationspawn_agent',tool_input:{message:'overflow'}})));
 });
 await test('flattened followups preserve arguments and append the worker contract',()=>{

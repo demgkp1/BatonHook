@@ -16,6 +16,8 @@ import { startPanel } from '../sidecars/panel/main.mjs';
 const uiToken = 'simulated-host-ui-token';
 const defaults = { model: 'auto', taskTier: 'auto' };
 const overrides = { research: null, self: 'flash' };
+const overridesWithFanout = { ...overrides, maxFanout: null };
+const defaultFanout = { maxFanout: 'auto', effectiveFanoutCap: 10, fanoutMode: 'auto', fanoutSource: 'auto' };
 const install = { kind: 'installed', target: '/fixture/plugin', version: '1.0.0', canUpdate: true, reasonCode: null };
 const upgraded = { status: 'updated', version: '1.1.0', previousVersion: '1.0.0' };
 const asPost = (data, headers) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(data) });
@@ -30,10 +32,12 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
     read: 0,
     readTaskTier: 0,
     readOrchMode: 0,
+    readFanout: 0,
     inspect: 0,
     write: [],
     writeTaskTier: [],
     writeOrchMode: [],
+    writeFanout: [],
     bypassArm: 0,
     bypassClear: 0,
     cleanLocks: [],
@@ -43,17 +47,30 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
   let saved = { model: defaults.model };
   let savedTaskTier = { tier: defaults.taskTier };
   let savedOrchMode = 'coexist';
+  let savedFanout = { maxFanout: 'auto' };
   let savedBypass = { ...defaultBypass };
   let savedRuntimeStatus = { orchestrator: null, routeFallback: null, updatedAt: 0 };
   const actions = {
     readPanelSettings() { calls.read++; return saved; },
     readTaskTierSetting() { calls.readTaskTier++; return savedTaskTier; },
     readOrchestratorModeSetting() { calls.readOrchMode++; return savedOrchMode; },
+    readFanoutSetting() { calls.readFanout++; return savedFanout; },
+    resolveFanoutCap() {
+      if (savedFanout.maxFanout === 'auto') {
+        return { cap: 10, mode: 'auto', source: 'auto', raw: 'auto' };
+      }
+      return { cap: Number.parseInt(savedFanout.maxFanout, 10), mode: 'fixed', source: 'panel', raw: savedFanout.maxFanout };
+    },
     panelModelOverrides: () => overrides,
     inspectPanelInstall() { calls.inspect++; return install; },
     writePanelSettings(next) { calls.write.push(next); return saved = { ...next }; },
     writeTaskTierSetting(next) { calls.writeTaskTier.push(next); return savedTaskTier = { ...next }; },
     writeOrchestratorModeSetting(mode) { calls.writeOrchMode.push(mode); savedOrchMode = mode; return { mode }; },
+    writeFanoutSetting(value) {
+      const maxFanout = typeof value === 'object' && value ? String(value.maxFanout) : String(value);
+      calls.writeFanout.push(maxFanout);
+      return savedFanout = { maxFanout };
+    },
     readBypassTurn() { return savedBypass; },
     armBypassTurn() { calls.bypassArm++; return savedBypass = { armed: true, armedAt: 1000, expiresAt: 601000, remainingMs: 600000, source: 'panel' }; },
     clearBypassTurn() { calls.bypassClear++; savedBypass = { ...defaultBypass }; return { armed: false }; },
@@ -132,7 +149,7 @@ test('desktop GET shows local state without running an update; assets are an exp
   } = await first.json();
   assert.match(csrfToken, /^[\w-]{40,}$/);
   assert.notEqual(csrfToken, uiToken);
-  assert.deepEqual(data, { version: '1.0.0', settings: defaults, overrides, install });
+  assert.deepEqual(data, { version: '1.0.0', settings: defaults, overrides: overridesWithFanout, ...defaultFanout, install });
   assert.equal(data.install.reasonCode, null);
   assert.deepEqual(Object.keys(runtime).sort(), ['capabilitySource', 'hasHydrogen', 'hydrogenId']);
   assert.ok(runtime.hasHydrogen === null || typeof runtime.hasHydrogen === 'boolean');
@@ -213,7 +230,7 @@ test('native fetch bridge takes the iframe token and sends JSON, without exposin
   const next = { model: 'flash_lite', taskTier: 'auto' };
   const result = await win.sidecar.fetch('/api/settings', { method: 'POST', body: JSON.stringify({ csrfToken, ...next }) });
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { ok: true, settings: next, overrides });
+  assert.deepEqual(await result.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual(calls.write, [{ model: 'flash_lite' }]);
   assert.deepEqual(calls.writeTaskTier, [{ tier: 'auto' }]);
   await assert.rejects(win.sidecar.fetch('https://invalid.example/'), /same-origin/);
@@ -251,7 +268,7 @@ test('native hosts without a UI token can save with same-origin CSRF protection'
   assert.deepEqual(calls.write, []);
   const saved = await get('/api/settings', asPost({ csrfToken, ...next }, local));
   assert.equal(saved.status, 200);
-  assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides });
+  assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual(calls.write, [{ model: 'inherit' }]);
   assert.deepEqual(calls.writeTaskTier, [{ tier: 'M' }]);
 });
@@ -285,10 +302,10 @@ test('one shared preference accepts each model alias and taskTier without persis
     const next = { model, taskTier: 'auto' };
     const saved = await get('/api/settings', asPost({ csrfToken, ...next }, auth));
     assert.equal(saved.status, 200, model);
-    assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides });
+    assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
     const state = await (await get('/api/state')).json();
     assert.deepEqual({ version: state.version, settings: state.settings, overrides: state.overrides, install: state.install, csrfToken: state.csrfToken },
-      { version: install.version, settings: next, overrides, install, csrfToken });
+      { version: install.version, settings: next, overrides: overridesWithFanout, install, csrfToken });
     expectedWrites.push({ model });
     expectedTierWrites.push({ tier: 'auto' });
   }
@@ -296,7 +313,7 @@ test('one shared preference accepts each model alias and taskTier without persis
     const next = { model: 'flash', taskTier };
     const saved = await get('/api/settings', asPost({ csrfToken, ...next }, auth));
     assert.equal(saved.status, 200, taskTier);
-    assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides });
+    assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
     const state = await (await get('/api/state')).json();
     assert.deepEqual(state.settings, next);
     expectedWrites.push({ model: 'flash' });
@@ -388,7 +405,7 @@ test('browser preview persists only until close, serves no host bridge and never
   const next = { model: 'pro', taskTier: 'L' };
   const r = await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: base }));
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { ok: true, settings: next, overrides });
+  assert.deepEqual(await r.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual((await (await get('/api/state')).json()).settings, next);
   await errorResponse(await get('/api/update', asPost({ csrfToken })), 403, 'UPDATE_UNSUPPORTED');
   await errorResponse(await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: 'http://127.0.0.1:9', 'Sec-Fetch-Site': 'same-origin' })), 403, 'FORBIDDEN_ORIGIN');
@@ -475,7 +492,7 @@ test('native CLI honors host-assigned port and UI token without a sidecar_sdk re
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(typeof state.csrfToken, 'string');
   assert.deepEqual(Object.keys(state.settings).sort(), ['model', 'taskTier']);
-  assert.deepEqual(state.overrides, { research: 'inherit', self: 'flash_lite' });
+  assert.deepEqual(state.overrides, { research: 'inherit', self: 'flash_lite', maxFanout: null });
   assert.equal(JSON.stringify(state).includes(uiToken), false);
   const invalid = { csrfToken: state.csrfToken, model: false, taskTier: 'auto' };
   await errorResponse(await fetch(`${url}/api/settings`, asPost(invalid)), 401, 'UNAUTHORIZED');
@@ -546,7 +563,7 @@ test('POST /api/settings supports model-only legacy payload and orchestratorMode
 
   const modelOnly = await get('/api/settings', asPost({ csrfToken, model: 'flash' }, auth));
   assert.equal(modelOnly.status, 200);
-  assert.deepEqual(await modelOnly.json(), { ok: true, settings: { model: 'flash', taskTier: 'auto' }, overrides });
+  assert.deepEqual(await modelOnly.json(), { ok: true, settings: { model: 'flash', taskTier: 'auto' }, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual(calls.write, [{ model: 'flash' }]);
   assert.deepEqual(calls.writeTaskTier, []);
   assert.deepEqual(calls.writeOrchMode, []);
@@ -562,7 +579,8 @@ test('POST /api/settings supports model-only legacy payload and orchestratorMode
     ok: true,
     settings: { model: 'inherit', taskTier: 'L' },
     orchestratorMode: 'lite-full',
-    overrides,
+    overrides: overridesWithFanout,
+    ...defaultFanout,
   });
   assert.deepEqual(calls.writeOrchMode, ['lite-full']);
   const state = await (await get('/api/state')).json();
@@ -637,4 +655,64 @@ test('emergency POST endpoints (/api/bypass-turn, /api/clean-locks, /api/reset-f
   assert.equal(resetRes.status, 200);
   assert.deepEqual(await resetRes.json(), { ok: true, result: { cleared: true, clearedSessions: 1 }, routeFallback: null });
   assert.equal(calls.resetFallback, 1);
+});
+
+test('POST /api/settings validates and persists maxFanout choices and honors PRO_MAX_FANOUT env override', { timeout: 8000 }, async t => {
+  const { calls, get } = await fixture(t);
+  const { csrfToken } = await (await get('/api/state')).json();
+
+  for (const bad of ['0', '99', 'unlimited', 0, 17, null, []]) {
+    await errorResponse(await get('/api/settings', asPost({ csrfToken, model: 'auto', maxFanout: bad }, auth)), 400, 'INVALID_MAX_FANOUT');
+  }
+  assert.deepEqual(calls.writeFanout, []);
+
+  for (const [choice, expectedCap, expectedMode, expectedSource] of [
+    ['5', 5, 'fixed', 'panel'],
+    ['8', 8, 'fixed', 'panel'],
+    [12, 12, 'fixed', 'panel'],
+    ['16', 16, 'fixed', 'panel'],
+    ['auto', 10, 'auto', 'auto'],
+  ]) {
+    const res = await get('/api/settings', asPost({ csrfToken, model: 'auto', maxFanout: choice }, auth));
+    assert.equal(res.status, 200, String(choice));
+    const json = await res.json();
+    assert.equal(json.maxFanout, String(choice));
+    assert.equal(json.effectiveFanoutCap, expectedCap);
+    assert.equal(json.fanoutMode, expectedMode);
+    assert.equal(json.fanoutSource, expectedSource);
+  }
+  assert.deepEqual(calls.writeFanout, ['5', '8', '12', '16', 'auto']);
+
+  const stateDir = mkdtempSync(join(tmpdir(), 'pfo-panel-fanout-env-'));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const { createServer } = await import('node:net');
+  const reservation = createServer();
+  await new Promise((ok, fail) => reservation.once('error', fail).listen(0, '127.0.0.1', ok));
+  const { port } = reservation.address();
+  await new Promise(done => reservation.close(done));
+  const main = fileURLToPath(new URL('../sidecars/panel/main.mjs', import.meta.url));
+  const child = spawn(process.execPath, [main], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: {
+      PRO_STATE_DIR: stateDir,
+      PRO_MAX_FANOUT: '12',
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'synthetic-ls-token',
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: uiToken,
+      ANTIGRAVITY_SIDECAR_WEB_PORT: String(port),
+    },
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { child.kill('SIGKILL'); await closed; });
+  child.stdout.setEncoding('utf8');
+  let output = '';
+  for await (const chunk of child.stdout) { output += chunk; if (output.includes('\n')) break; }
+  const state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
+  assert.equal(state.maxFanout, 'auto');
+  assert.equal(state.effectiveFanoutCap, 12);
+  assert.equal(state.fanoutMode, 'fixed');
+  assert.equal(state.fanoutSource, 'env');
+  assert.equal(state.overrides.maxFanout, '12');
+  child.kill('SIGTERM');
+  await closed;
 });
