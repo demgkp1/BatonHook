@@ -5,9 +5,9 @@ A lifecycle-hook orchestration engine for Google Antigravity, with independently
 Designed for universal software engineering, code review, bug diagnosis, refactoring, and document exploration. It keeps the flagship model (Pro) focused on architectural decisions and benchmark implementations while offloading exploration, peripheral expansion, and tests to a lightweight worker (Flash / Hydrogen) via deterministic physical hooks.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.9.1-blue.svg)](https://github.com/demgkp1/pro-flash-orchestrator)
+[![Version](https://img.shields.io/badge/Version-v0.9.2-blue.svg)](https://github.com/demgkp1/pro-flash-orchestrator)
 [![Platform](https://img.shields.io/badge/Platform-Antigravity%20%7C%20Codex%20%7C%20Claude%20Code%20%7C%20Cursor-lightgrey.svg)](#multi-platform-support--acceptance-status)
-[![Tests (v0.9.1)](https://img.shields.io/badge/Doctor%20v0.9.1-117%2F117%20Passed-green.svg)](#diagnostics--tests)
+[![Tests (v0.9.2)](https://img.shields.io/badge/Doctor%20v0.9.2-117%2F117%20Passed-green.svg)](#diagnostics--tests)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -56,6 +56,15 @@ Relying solely on a flagship model in long-running sessions causes two bottlenec
 │  - Checks git status & Audit slices    │
 └────────────────────────────────────────┘
 ```
+
+---
+
+## What's New in v0.9.2
+
+- **Model-Driven Concurrency & Configurable Safety Cap (`<=10` default, up to `16`)**: Decouples single-batch subagent fan-out from static `S`/`M`/`L`/`XL` caps; the lead model sizes parallel dispatches by independent module (avoiding micro-splitting trivial edits) under a default safety cap of `10`, governed by `PRO_MAX_FANOUT` > side-panel setting > `auto (<=10)`.
+- **Side-Panel `#max-fanout` Control & `PRO_MAX_FANOUT` Override**: Adds a segmented sliding `#max-fanout` control (`auto (<=10)` / `5` / `8` / `10` / `12` / `16`) backed by `fanout-settings.json` with full `/api/state`, i18n, and `PRO_MAX_FANOUT` override banner support.
+- **`auto` Tier Batch Auto-Escalation & Dynamic `auditCap`**: `guard-subagent.mjs` now escalates heuristic `auto` tiers by one step when hitting per-turn batch limits, and `tierLimits` scales `auditCap` dynamically (`max(tier_auditCap, fanoutCap * 2)`, `20` under the default cap `10`).
+- **High-Concurrency Hardening & `fanout-settings.json` S1 Protection**: Raises `acquireLock` default wait to `4000ms` and `build.lock` default wait to `20000ms`, scales parent `subagentCommands` evidence queue retention dynamically (`max(20, fanoutCap * 3)`), expands the Cursor hook dedup queue (`TOKEN_MAX_ITEMS = 64`, `TOKEN_TTL_MS = 8000`), and adds `fanout-settings.json` to S1 write-protected state files. See the bilingual [release notes](docs/releases/v0.9.2.md).
 
 ---
 
@@ -150,13 +159,13 @@ Relying solely on a flagship model in long-running sessions causes two bottlenec
 
 ## Quick Install & Git-free Upgrade
 
-v0.9.1 release assets:
+v0.9.2 release assets:
 
-- [pro-flash-orchestrator-antigravity-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-antigravity-v0.9.1.zip) (rooted at `pro-flash-orchestrator/`)
-- [pro-flash-orchestrator-claude-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-claude-v0.9.1.zip) (rooted at `pro-flash-orchestrator/`, standalone Claude Code `L2` adapter)
-- [pro-flash-orchestrator-codex-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-codex-v0.9.1.zip) (rooted at `pro-flash-orchestrator-codex/`, containing `plugins/pro-flash-orchestrator/`)
-- [pro-flash-orchestrator-cursor-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-cursor-v0.9.1.zip) (rooted at `pro-flash-orchestrator/`, standalone Cursor `L1` adapter)
-- [pro-flash-orchestrator-skill-pack-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-skill-pack-v0.9.1.zip) (rooted at `pro-flash-orchestrator/`, generic `L0` Skill pack)
+- [pro-flash-orchestrator-antigravity-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-antigravity-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`)
+- [pro-flash-orchestrator-claude-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-claude-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`, standalone Claude Code `L2` adapter)
+- [pro-flash-orchestrator-codex-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-codex-v0.9.2.zip) (rooted at `pro-flash-orchestrator-codex/`, containing `plugins/pro-flash-orchestrator/`)
+- [pro-flash-orchestrator-cursor-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-cursor-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`, standalone Cursor `L1` adapter)
+- [pro-flash-orchestrator-skill-pack-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-skill-pack-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`, generic `L0` Skill pack)
 
 ### Option 1: Git-free Online / Offline Upgrade (Release Users)
 
@@ -165,7 +174,7 @@ v0.9.1 release assets:
 node "<install-directory>/scripts/update.mjs"
 
 # Offline upgrade from a local ZIP archive
-node "<install-directory>/scripts/update.mjs" --zip "path/to/pro-flash-orchestrator-antigravity-v0.9.1.zip"
+node "<install-directory>/scripts/update.mjs" --zip "path/to/pro-flash-orchestrator-antigravity-v0.9.2.zip"
 
 # Preview changes without writing
 node "<install-directory>/scripts/update.mjs" --dry-run
@@ -251,10 +260,10 @@ constraints, no interception — never marketed as guarding).
 | Platform | Level | Status | Notes |
 | :--- | :--- | :--- | :--- |
 | **Google Antigravity** | **L2** | **Primary (Full Support)** | Production-verified lifecycle hooks, AGY `v1.5.11+` tier routing, Audit slice budget, ROI panel, and Git-free `update.mjs`. |
-| **OpenAI Codex CLI** | **L2** | **Staged Native Acceptance** | Independently packaged (`pro-flash-orchestrator-codex-v0.9.1.zip`). Six user-native hooks have been reviewed as trusted and desktop `PreToolUse` observed, but full native guard coverage and end-to-end native worker dispatch remain pending. **Not claimed as fully live-usable.** See [Codex acceptance evidence](docs/codex-acceptance-v0.5.2.md). |
-| **Claude Code** | **L2** | **Full Adapter (`L2`, Offline Verified)** | Independently packaged (`pro-flash-orchestrator-claude-v0.9.1.zip`, [`adapters/claude/`](adapters/claude/)). Includes idempotent `install.mjs` (`~/.claude/settings.json` + `CLAUDE.md`), `PostToolUse` route self-healing, `doctor.mjs` (6/6 offline L2 checks), `report.mjs`, and opt-in `scripts/test-claude-live.mjs`. |
-| **Cursor** | **L1** | **Adapter included** | Independently packaged (`pro-flash-orchestrator-cursor-v0.9.1.zip`). Hooks hard-guard shell commands, tool-call deny, subagent fan-out and oversized reads; the dispatch contract, same-batch file mutex and worker model choice are rules-only (no subagent identity in hook payloads). Probe and grading: [docs/cursor-capabilities.md](docs/cursor-capabilities.md). |
-| **Other agents (Copilot, etc.)** | **L0** | **Generic Skill pack** | Independently packaged (`pro-flash-orchestrator-skill-pack-v0.9.1.zip`, [`skill-pack/`](skill-pack/)) — workflow, tier quotas and contracts as soft constraints only. |
+| **OpenAI Codex CLI** | **L2** | **Staged Native Acceptance** | Independently packaged (`pro-flash-orchestrator-codex-v0.9.2.zip`). Six user-native hooks have been reviewed as trusted and desktop `PreToolUse` observed, but full native guard coverage and end-to-end native worker dispatch remain pending. **Not claimed as fully live-usable.** See [Codex acceptance evidence](docs/codex-acceptance-v0.5.2.md). |
+| **Claude Code** | **L2** | **Full Adapter (`L2`, Offline Verified)** | Independently packaged (`pro-flash-orchestrator-claude-v0.9.2.zip`, [`adapters/claude/`](adapters/claude/)). Includes idempotent `install.mjs` (`~/.claude/settings.json` + `CLAUDE.md`), `PostToolUse` route self-healing, `doctor.mjs` (6/6 offline L2 checks), `report.mjs`, and opt-in `scripts/test-claude-live.mjs`. |
+| **Cursor** | **L1** | **Adapter included** | Independently packaged (`pro-flash-orchestrator-cursor-v0.9.2.zip`). Hooks hard-guard shell commands, tool-call deny, subagent fan-out and oversized reads; the dispatch contract, same-batch file mutex and worker model choice are rules-only (no subagent identity in hook payloads). Probe and grading: [docs/cursor-capabilities.md](docs/cursor-capabilities.md). |
+| **Other agents (Copilot, etc.)** | **L0** | **Generic Skill pack** | Independently packaged (`pro-flash-orchestrator-skill-pack-v0.9.2.zip`, [`skill-pack/`](skill-pack/)) — workflow, tier quotas and contracts as soft constraints only. |
 
 ### Codex Standalone Setup
 
@@ -264,7 +273,7 @@ Once the first stable marketplace publication is available, install or migrate f
 node scripts/install.mjs --platform codex --git
 ```
 
-For an explicit local fallback, extract `pro-flash-orchestrator-codex-v0.9.1.zip`, enter its marketplace root, and run:
+For an explicit local fallback, extract `pro-flash-orchestrator-codex-v0.9.2.zip`, enter its marketplace root, and run:
 
 ```bash
 node install.mjs --local
@@ -379,7 +388,7 @@ pro-flash-orchestrator/
 ├── docs/                          # INSTALL template, design specs, audits & acceptance evidence
 ├── hooks/                         # Claude Code, Codex CLI & Cursor hook configurations
 ├── hooks.json                     # Antigravity lifecycle hook routing
-├── plugin.json                    # Antigravity plugin manifest (v0.9.1)
+├── plugin.json                    # Antigravity plugin manifest (v0.9.2)
 ├── rules/AGENTS.md                # Persistent architect & worker rules (mirrored at root AGENTS.md)
 ├── runtime-files.json             # Runtime distribution allowlist
 ├── sidecars/panel/                # Antigravity bilingual settings & update side panel

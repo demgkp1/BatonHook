@@ -1,9 +1,9 @@
 {
   "name": "pro-flash-orchestrator",
   "displayName": "Pro-Flash Orchestrator",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "license": "MIT",
-  "description": "v0.9.1 Pro 主控与轻量助手分流：新增 AGY 原生 Orchestrator 粘性自动识别与 coexist/lite-full 共存模式、事前配额预警/胶水小 Diff 豁免/[DIRECT] 单轮逃生阀、PostToolUse 运行时路由自愈、Shell 读写旁路与并发构建分级锁、[ESCALATE] 遇阻升级契约、侧边栏 ROI 省流账单与 Claude Code L2 完整适配器；完整保留多平台 HARNESS_ADAPTERS、S/M/L/XL 动态档位、Cursor L1、通用 L0 Skill 包与同批源码互斥锁。",
+  "description": "v0.9.2 Pro 主控与轻量助手分流：将单批子代理并发升级为「模型自主决策 + 默认安全硬顶 10」机制，新增侧边栏单批并发上限分段控件（auto/5/8/10/12/16）与 PRO_MAX_FANOUT 覆盖、auto 档位派单批次自动升档、动态 Audit 抽检扩容与高并发锁/证据队列/S1 防护加固；完整保留 AGY 原生 Orchestrator 共存、降摩擦三件套、PostToolUse 自愈、ROI 省流账单与多平台适配器。",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/demgkp1/pro-flash-orchestrator",
   "homepage": "https://github.com/demgkp1/pro-flash-orchestrator",

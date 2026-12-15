@@ -5,9 +5,9 @@
 面向通用软件工程、代码审查、Bug 排查、重构与文档研读。通过确定性的物理 Hook 守门，让旗舰主模型（Pro）聚焦核心架构决策与标杆实现，并将多文件探路、外围扩写与单元测试分流给轻量助手（Flash / Hydrogen）。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.9.1-blue.svg)](https://github.com/demgkp1/pro-flash-orchestrator)
+[![Version](https://img.shields.io/badge/Version-v0.9.2-blue.svg)](https://github.com/demgkp1/pro-flash-orchestrator)
 [![Platform](https://img.shields.io/badge/Platform-Antigravity%20%7C%20Codex%20%7C%20Claude%20Code%20%7C%20Cursor-lightgrey.svg)](#多平台支持与验收状态)
-[![Tests (v0.9.1)](https://img.shields.io/badge/Doctor%20v0.9.1-117%2F117%20Passed-green.svg)](#诊断与测试)
+[![Tests (v0.9.2)](https://img.shields.io/badge/Doctor%20v0.9.2-117%2F117%20Passed-green.svg)](#诊断与测试)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -56,6 +56,15 @@
 │  - 核对 git status 与 Audit 切片抽检    │
 └────────────────────────────────────────┘
 ```
+
+---
+
+## v0.9.2 最新特性
+
+- **模型自主并发与可配置安全硬顶（默认 `<=10`，最高 `16`）**：解耦单批子代理并发数与静态 `S`/`M`/`L`/`XL` 档位上限，主控模型按独立模块自主决策并发粒度（避免为微小改动细碎拆单），默认安全硬顶 `10`，遵循 `PRO_MAX_FANOUT` > 侧边栏设置 > `auto (<=10)` 优先级解析。
+- **侧边栏 `#max-fanout` 分段控件与 `PRO_MAX_FANOUT` 覆盖**：新增单批并发上限分段滑动控件（`自动 (≤10)` / `5` / `8` / `10` / `12` / `16`），持久化至 `fanout-settings.json`，同步支持 `/api/state`、中英双语 i18n 与 `PRO_MAX_FANOUT` 环境变量覆盖横幅提示。
+- **`auto` 档位批次自动升档与动态 `auditCap`**：`guard-subagent.mjs` 在 `auto` 启发式档位触及每轮派单批次数上限时自动升档一级，同时 `tierLimits` 按 `max(档位基线, fanoutCap * 2)` 动态扩容 `auditCap`（默认安全硬顶 `10` 下为 `20`）。
+- **高并发底层加固与 `fanout-settings.json` S1 防护**：`acquireLock` 默认等待时长提升至 `4000ms`、`build.lock` 默认等待时长提升至 `20000ms`，父会话 `subagentCommands` 证据队列按 `max(20, fanoutCap * 3)` 动态保留，Cursor Hook 去重队列扩容至 `TOKEN_MAX_ITEMS = 64`（`TOKEN_TTL_MS = 8000`），并将 `fanout-settings.json` 纳入 S1 物理防改写保护。详见中英双语[发布说明](docs/releases/v0.9.2.md)。
 
 ---
 
@@ -150,13 +159,13 @@
 
 ## 快速安装与免 Git 升级
 
-v0.9.1 发布包：
+v0.9.2 发布包：
 
-- [pro-flash-orchestrator-antigravity-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-antigravity-v0.9.1.zip)（根目录为 `pro-flash-orchestrator/`）
-- [pro-flash-orchestrator-claude-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-claude-v0.9.1.zip)（根目录为 `pro-flash-orchestrator/`，独立 Claude Code `L2` 适配器）
-- [pro-flash-orchestrator-codex-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-codex-v0.9.1.zip)（根目录为 `pro-flash-orchestrator-codex/`，独立插件位于 `plugins/pro-flash-orchestrator/`）
-- [pro-flash-orchestrator-cursor-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-cursor-v0.9.1.zip)（根目录为 `pro-flash-orchestrator/`，自包含 Cursor `L1` 适配器）
-- [pro-flash-orchestrator-skill-pack-v0.9.1.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.1/pro-flash-orchestrator-skill-pack-v0.9.1.zip)（根目录为 `pro-flash-orchestrator/`，通用 `L0` Skill 包）
+- [pro-flash-orchestrator-antigravity-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-antigravity-v0.9.2.zip)（根目录为 `pro-flash-orchestrator/`）
+- [pro-flash-orchestrator-claude-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-claude-v0.9.2.zip)（根目录为 `pro-flash-orchestrator/`，独立 Claude Code `L2` 适配器）
+- [pro-flash-orchestrator-codex-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-codex-v0.9.2.zip)（根目录为 `pro-flash-orchestrator-codex/`，独立插件位于 `plugins/pro-flash-orchestrator/`）
+- [pro-flash-orchestrator-cursor-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-cursor-v0.9.2.zip)（根目录为 `pro-flash-orchestrator/`，自包含 Cursor `L1` 适配器）
+- [pro-flash-orchestrator-skill-pack-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-skill-pack-v0.9.2.zip)（根目录为 `pro-flash-orchestrator/`，通用 `L0` Skill 包）
 
 ### 方式一：Release 用户免 Git 在线 / 离线升级
 
@@ -165,7 +174,7 @@ v0.9.1 发布包：
 node "<插件安装目录>/scripts/update.mjs"
 
 # 使用本地已下载的 ZIP 包离线升级
-node "<插件安装目录>/scripts/update.mjs" --zip "path/to/pro-flash-orchestrator-antigravity-v0.9.1.zip"
+node "<插件安装目录>/scripts/update.mjs" --zip "path/to/pro-flash-orchestrator-antigravity-v0.9.2.zip"
 
 # 预览变更但不写入磁盘
 node "<插件安装目录>/scripts/update.mjs" --dry-run
@@ -248,10 +257,10 @@ node scripts/install.mjs
 | 平台 | 等级 | 当前状态 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **Google Antigravity** | **L2** | **主力完整支持** | 生产级生命周期 Hook 守门、AGY `v1.5.11+` 档位路由、Audit 动态切片配额、ROI 面板与免 Git `update.mjs`。 |
-| **OpenAI Codex CLI** | **L2** | **分阶段原生验收中** | 独立打包（`pro-flash-orchestrator-codex-v0.9.1.zip`）。六个用户级原生 Hook 已由用户审阅为 trusted 并观察到桌面端 `PreToolUse`，但完整原生守门覆盖与端到端原生助手派发闭环仍待验收，**不宣称已在 Codex 完整可用**。详见 [Codex 适配器验收证据](docs/codex-acceptance-v0.5.2.md)。 |
-| **Claude Code** | **L2** | **完整适配器（离线已验证）** | 独立打包（`pro-flash-orchestrator-claude-v0.9.1.zip`，[`adapters/claude/`](adapters/claude/)）。提供幂等 `install.mjs`（合并 `~/.claude/settings.json` 与 `CLAUDE.md` 并保留第三方 Hook）、`PostToolUse` 路由自愈、`doctor.mjs` 6 项离线 L2 校验、`report.mjs` 与 opt-in `scripts/test-claude-live.mjs`。 |
-| **Cursor** | **L1** | **已含适配器** | 独立打包（`pro-flash-orchestrator-cursor-v0.9.1.zip`）。Hook 硬守门覆盖 Shell 命令、工具调用 deny、子代理扇出上限与大文件读取拦截；派单契约、同批文件互斥与 Worker 模型选择为规则约束（Hook 输入无子代理身份）。探查与定级见 [docs/cursor-capabilities.md](docs/cursor-capabilities.md)。 |
-| **其他 Agent（Copilot 等）** | **L0** | **通用 Skill 包** | 独立打包（`pro-flash-orchestrator-skill-pack-v0.9.1.zip`，[`skill-pack/`](skill-pack/)）——工作流、配额分档与契约均为软约束。 |
+| **OpenAI Codex CLI** | **L2** | **分阶段原生验收中** | 独立打包（`pro-flash-orchestrator-codex-v0.9.2.zip`）。六个用户级原生 Hook 已由用户审阅为 trusted 并观察到桌面端 `PreToolUse`，但完整原生守门覆盖与端到端原生助手派发闭环仍待验收，**不宣称已在 Codex 完整可用**。详见 [Codex 适配器验收证据](docs/codex-acceptance-v0.5.2.md)。 |
+| **Claude Code** | **L2** | **完整适配器（离线已验证）** | 独立打包（`pro-flash-orchestrator-claude-v0.9.2.zip`, [`adapters/claude/`](adapters/claude/)）。提供幂等 `install.mjs`（合并 `~/.claude/settings.json` 与 `CLAUDE.md` 并保留第三方 Hook）、`PostToolUse` 路由自愈、`doctor.mjs` 6 项离线 L2 校验、`report.mjs` 与 opt-in `scripts/test-claude-live.mjs`。 |
+| **Cursor** | **L1** | **已含适配器** | 独立打包（`pro-flash-orchestrator-cursor-v0.9.2.zip`）。Hook 硬守门覆盖 Shell 命令、工具调用 deny、子代理扇出上限与大文件读取拦截；派单契约、同批文件互斥与 Worker 模型选择为规则约束（Hook 输入无子代理身份）。探查与定级见 [docs/cursor-capabilities.md](docs/cursor-capabilities.md)。 |
+| **其他 Agent（Copilot 等）** | **L0** | **通用 Skill 包** | 独立打包（`pro-flash-orchestrator-skill-pack-v0.9.2.zip`，[`skill-pack/`](skill-pack/)）——工作流、配额分档与契约均为软约束。 |
 
 ### Codex 独立 Marketplace 安装
 
@@ -261,7 +270,7 @@ node scripts/install.mjs
 node scripts/install.mjs --platform codex --git
 ```
 
-需要显式本地回退时，解压 `pro-flash-orchestrator-codex-v0.9.1.zip` 并进入 Marketplace 根目录：
+需要显式本地回退时，解压 `pro-flash-orchestrator-codex-v0.9.2.zip` 并进入 Marketplace 根目录：
 
 ```bash
 node install.mjs --local
@@ -376,7 +385,7 @@ pro-flash-orchestrator/
 ├── docs/                          # INSTALL 模板、设计文档、审计记录与验收证据
 ├── hooks/                         # Claude Code、Codex CLI 与 Cursor 钩子适配配置
 ├── hooks.json                     # Antigravity 生命周期钩子路由
-├── plugin.json                    # Antigravity 插件清单 (v0.9.1)
+├── plugin.json                    # Antigravity 插件清单 (v0.9.2)
 ├── rules/AGENTS.md                # 常驻架构师与助手规范（根目录 AGENTS.md 为其镜像）
 ├── runtime-files.json             # 运行时分发白名单
 ├── sidecars/panel/                # Antigravity 双语设置与更新侧边栏面板
