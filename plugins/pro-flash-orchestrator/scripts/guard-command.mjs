@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ALLOW,
   BUILD_LOCK_FILE,
+  DEFAULT_FANOUT_SAFETY_CAP,
   adapterFor,
   basenameOf,
   currentMode,
@@ -48,8 +49,8 @@ import {
 const DUMP_BYTES = 400 * 1024;
 const MAX_READ_SPAN = 150;
 const BUILD_LOCK_TTL_MS = 60 * 1000;
-const DEFAULT_BUILD_LOCK_WAIT_MS = 12000;
-const PROTECTED_STATE_RE = /\b(?:mode\.json|bypass-turn\.json)\b/i;
+const DEFAULT_BUILD_LOCK_WAIT_MS = 20000;
+const PROTECTED_STATE_RE = /\b(?:mode\.json|bypass-turn\.json|fanout-settings\.json)\b/i;
 const UNBOUNDED_READERS = /(?:^|[;&|]\s*|\$\w+\s*=\s*|\(\s*)(cat|type|Get-Content|gc|more|less)\b/i;
 const DOTNET_READERS = /\[(?:System\.)?IO\.File\]::(ReadAllText|ReadAllLines|ReadAllBytes|ReadLines)\s*\(\s*(\([^\)]+\)|"[^"]+"|'[^']+'|[^,)\s]+)/i;
 const BOUNDED_FLAG = /(^|\s)-(TotalCount|Tail|First|Last|Head)\b/i;
@@ -1138,15 +1139,20 @@ function decide() {
     return mode === 'shadow' ? ALLOW : { decision: 'deny', reason };
   };
 
-  /* S1: mode.json & bypass-turn.json are protected by security policy */
+  /* S1: mode.json, bypass-turn.json & fanout-settings.json are protected by security policy */
   const pipelines = getSubPipelines(command);
   if (pipelines.some((pipe) => PROTECTED_STATE_RE.test(pipe) && !isReadOnlyModePipeline(unwrapCommand(pipe)))) {
-    const isBypassOnly = /\bbypass-turn\.json\b/i.test(command) && !/\bmode\.json\b/i.test(command);
+    const isFanoutOnly = /\bfanout-settings\.json\b/i.test(command) &&
+      !/\bmode\.json\b/i.test(command) && !/\bbypass-turn\.json\b/i.test(command);
+    const isBypassOnly = /\bbypass-turn\.json\b/i.test(command) &&
+      !/\bmode\.json\b/i.test(command) && !/\bfanout-settings\.json\b/i.test(command);
     return deny(
-      isBypassOnly ? 'bypass-turn-json' : 'mode-json',
-      isBypassOnly
-        ? '【安全拦截】禁止通过命令修改 bypass-turn.json。单轮直行旁路只能由用户在面板手动武装。'
-        : '【安全拦截】禁止通过命令修改 mode.json。运行模式为用户安全配置，只能由用户在 .state/mode.json 手动配置。',
+      isFanoutOnly ? 'fanout-settings-json' : isBypassOnly ? 'bypass-turn-json' : 'mode-json',
+      isFanoutOnly
+        ? '【安全拦截】禁止通过命令修改 fanout-settings.json。单批并发上限只能由用户在面板配置或通过 PRO_MAX_FANOUT 环境变量设置。'
+        : isBypassOnly
+          ? '【安全拦截】禁止通过命令修改 bypass-turn.json。单轮直行旁路只能由用户在面板手动武装。'
+          : '【安全拦截】禁止通过命令修改 mode.json。运行模式为用户安全配置，只能由用户在 .state/mode.json 手动配置。',
     );
   }
 
@@ -1154,7 +1160,7 @@ function decide() {
   if (intent.writes.some((w) => w.protectedState)) {
     return deny(
       'protected-config',
-      '【安全拦截】禁止通过命令修改受保护的运行状态配置文件（mode.json / bypass-turn.json）。',
+      '【安全拦截】禁止通过命令修改受保护的运行状态配置文件（mode.json / bypass-turn.json / fanout-settings.json）。',
     );
   }
 
@@ -1250,14 +1256,19 @@ function decide() {
       }
     }
 
-    const recordCommand = (state) => {
-      state.subagentCommands = [...(Array.isArray(state.subagentCommands) ? state.subagentCommands : []), entry].slice(-10);
+    const recordCommand = (state, limit) => {
+      state.subagentCommands = [...(Array.isArray(state.subagentCommands) ? state.subagentCommands : []), entry].slice(-limit);
     };
     const recorded = updateSession(convId, (state) => {
       if (entry.auditBatchId && !state.auditBatchId) state.auditBatchId = entry.auditBatchId;
-      recordCommand(state);
+      recordCommand(state, 15);
     });
-    const parentRecorded = parent && sessionExists(parentId) ? updateSession(parentId, recordCommand) : true;
+    const parentRecorded = parent && sessionExists(parentId)
+      ? updateSession(parentId, (state) => {
+          const cap = Math.max(20, (Number(state.fanoutCap || parent.fanoutCap) || DEFAULT_FANOUT_SAFETY_CAP) * 3);
+          recordCommand(state, cap);
+        })
+      : true;
     logDecision({ hook: 'guard-command', tool, mode, sub: true,
       action: recorded && parentRecorded ? 'pass' : 'command-record-failed', command: entry.command,
       recorded: Boolean(recorded && parentRecorded) });
