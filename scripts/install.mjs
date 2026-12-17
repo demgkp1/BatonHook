@@ -124,8 +124,19 @@ export function migrateLegacyAgyInstall(targetDir, { dryRun = false, pluginDataR
     }
   }
 
+  let removed = false;
+  let removeError = null;
   if (!dryRun) {
-    fs.rmSync(legacyDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(legacyDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 150 });
+      removed = true;
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES')) {
+        removeError = err.code;
+      } else {
+        throw err;
+      }
+    }
   }
 
   return {
@@ -134,7 +145,8 @@ export function migrateLegacyAgyInstall(targetDir, { dryRun = false, pluginDataR
     targetDir: installDir,
     migratedStateFiles,
     migratedPluginDataFiles,
-    removed: !dryRun,
+    removed,
+    ...(removeError ? { removeError } : {}),
     dryRun,
   };
 }
@@ -222,8 +234,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const result = installRuntime(target, { platform, dryRun });
     if (result.migration?.found) {
       const verb = dryRun ? 'Would migrate' : 'Migrated';
-      const removeVerb = dryRun ? 'would remove' : 'removed';
-      console.error(`[${BRAND_NAME}] ${verb} legacy Antigravity installation from ${result.migration.legacyDir} (${result.migration.migratedStateFiles.length} state file(s), ${result.migration.migratedPluginDataFiles.length} plugin_data JSON file(s); ${removeVerb} legacy directory).`);
+      const removeNote = dryRun
+        ? 'would remove legacy directory'
+        : result.migration.removed
+          ? 'removed legacy directory'
+          : `could not remove legacy directory (${result.migration.removeError || 'locked'}) — disable/close Antigravity and delete ${result.migration.legacyDir} manually`;
+      console.error(`[${BRAND_NAME}] ${verb} legacy Antigravity installation from ${result.migration.legacyDir} (${result.migration.migratedStateFiles.length} state file(s), ${result.migration.migratedPluginDataFiles.length} plugin_data JSON file(s); ${removeNote}).`);
     }
     console.log(JSON.stringify(result, null, 2));
   }

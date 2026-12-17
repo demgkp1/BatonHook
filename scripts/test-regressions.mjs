@@ -462,7 +462,7 @@ try {
     const spawnBatch = (name, conv, total, env = {}) => Promise.all(Array.from({ length: total }, () => new Promise((resolve, reject) => {
       const payload = dispatch(conv);
       const child = spawn(process.execPath, [path.join(ROOT, 'scripts', 'guard-subagent.mjs')], {
-        env: { ...process.env, PRO_STATE_DIR: stateDir(name), PRO_MODE: 'enforce', ...env },
+        env: { ...process.env, PRO_STATE_DIR: stateDir(name), PRO_MODE: 'enforce', BATON_LOCK_TIMEOUT_MS: '15000', ...env },
         stdio: ['pipe', 'pipe', 'inherit'],
       });
       let stdout = '';
