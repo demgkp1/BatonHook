@@ -1,12 +1,13 @@
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'pfo.panel.lang';
+  const STORAGE_KEY = 'baton.panel.lang';
+  const LEGACY_STORAGE_KEY = 'pfo.panel.lang';
   const SUPPORTED = ['zh-CN', 'en'];
 
   const MESSAGES = {
     'zh-CN': {
-      'page.title': 'Pro-Flash Orchestrator',
+      'page.title': 'BatonHook',
       'masthead.langGroup': '切换界面语言',
       'version.pending': '版本待查',
       'version.ariaPending': '面板版本尚未读取',
@@ -22,7 +23,7 @@
       'effective.disconnected': '未连接本机服务',
       'effective.nativeLite': '原生 Orchestrator 自行派单',
       'effective.envOverride': '环境变量覆盖 · {items}',
-      'effective.hydrogenId': 'PRO_HYDROGEN_ID ({id})',
+      'effective.hydrogenId': '{envName} ({id})',
       'effective.hydrogenWorker': 'Hydrogen Worker',
       'effective.flashFallback': 'Flash Worker（回退）',
       'effective.autoPending': '自动路由（主会话启动时探测）',
@@ -57,7 +58,7 @@
       'orchMode.desc.pending': '待读取',
       'orchMode.desc.coexist': '共存增强：放行原生写码与多波次派发，保留探索卸载、大文件切片与并行互斥锁',
       'orchMode.desc.liteFull': '轻量护栏：额外豁免主控读取配额拦截，仅保留超大文件防洪、防嵌套与文件互斥锁',
-      'orchMode.desc.envOverride': '当前由 PRO_ORCHESTRATOR_MODE 环境变量固定为 {mode}（{desc}）',
+      'orchMode.desc.envOverride': '当前由 {envName} 环境变量固定为 {mode}（{desc}）',
 
       'telemetry.label': '省流账单',
       'telemetry.scopeGroup': '统计范围',
@@ -100,7 +101,7 @@
       'model.seg.pro': 'Pro',
 
       'effort.pending': '待读取',
-      'model.desc.autoHydrogenId': '自动 · 优先 PRO_HYDROGEN_ID ({id})',
+      'model.desc.autoHydrogenId': '自动 · 优先 {envName} ({id})',
       'model.desc.autoHydrogen': '自动 · 当前解析为 Hydrogen Worker{source}',
       'model.desc.autoFlash': '自动 · 当前回退至 Flash Worker{source}',
       'model.desc.autoUnknown': '自动 · 将在主会话启动时探测 Hydrogen 权限',
@@ -114,7 +115,7 @@
       'taskTier.seg.auto': 'auto',
       'taskTier.desc.pending': '待读取',
       'taskTier.desc.auto': '按输入与改动规模判定（基准 M：直读 3 · 直改 2 · 1 批次；单批并发由下方并发上限独立控制）',
-      'taskTier.desc.autoEnv': '当前由 PRO_TASK_TIER 固定为 {tier}（{quota}）',
+      'taskTier.desc.autoEnv': '当前由 {envName} 固定为 {tier}（{quota}）',
       'taskTier.desc.S': '直读 2 · 直改 1 · 1 批次（单批并发由下方并发上限独立控制）',
       'taskTier.desc.M': '直读 3 · 直改 2 · 1 批次（单批并发由下方并发上限独立控制）',
       'taskTier.desc.L': '直读 5 · 直改 3 · 2 批次（单批并发由下方并发上限独立控制）',
@@ -125,14 +126,14 @@
       'maxFanout.desc.pending': '待读取',
       'maxFanout.desc.auto': '由主控模型按任务模块自主决定并发数，安全硬顶 {cap}',
       'maxFanout.desc.fixed': '固定上限：单批最多并发 {cap} 个子代理',
-      'maxFanout.desc.envOverride': '当前由 PRO_MAX_FANOUT 环境变量固定为 {value}（{desc}）',
+      'maxFanout.desc.envOverride': '当前由 {envName} 环境变量固定为 {value}（{desc}）',
 
       'guard.proPrefix': '使用 Pro / XHigh 需用户在本轮原话中写出 ',
       'guard.proSuffix': '；未授权时按默认策略回退。',
 
-      'override.roleResearch': '调研 {model}',
-      'override.roleSelf': '执行 {model}',
-      'override.maxFanout': '单批并发 {value}',
+      'override.roleResearch': '调研 {model}{source}',
+      'override.roleSelf': '执行 {model}{source}',
+      'override.maxFanout': '单批并发 {value}{source}',
       'override.banner': '环境变量覆盖生效中：{items}（面板保存不会覆盖环境变量）。',
       'override.note': '当前环境变量覆盖（只读）：{items}。',
 
@@ -142,12 +143,12 @@
       'policy.part1': '原生 Orchestrator 自行派单，不使用面板档位。普通会话先使用角色环境变量（',
       'policy.part2': '），再使用 ',
       'policy.part3': '，然后才使用面板档位。选择自动时，有效的 ',
-      'policy.part4': ' 优先于默认策略。',
+      'policy.part4': ' 优先于默认策略（均兼容旧版 PRO_* 变量）。',
       'policy.tierPrefix': '单轮 ',
       'policy.tierMid': ' 与 ',
-      'policy.tierSuffix': ' 环境变量优先于面板任务规模设置。',
+      'policy.tierSuffix': '（兼容 PRO_TASK_TIER）环境变量优先于面板任务规模设置。',
       'policy.fanoutPrefix': '环境变量 ',
-      'policy.fanoutSuffix': '（auto 或 1–16）优先于面板单批并发设置。',
+      'policy.fanoutSuffix': '（兼容 PRO_MAX_FANOUT，auto 或 1–16）优先于面板单批并发设置。',
 
       'lock.reloadRequired': '插件已更新，编辑已暂时锁定；请在 AGY 中重载插件并重新载入面板后再修改设置。',
 
@@ -200,7 +201,7 @@
       'reasonCode.UNSUPPORTED_LAYOUT': '当前安装目录结构不支持面板自动更新。',
       'reasonCode.MISSING_MANIFEST': '未找到插件清单文件，无法验证或更新此安装。',
       'reasonCode.READ_ERROR': '读取安装信息失败，请检查文件权限。',
-      'reasonCode.PREVIEW_MODE': '浏览器预览不更新真实插件。',
+      'reasonCode.PREVIEW_MODE': '浏览器预览不更新真实 BatonHook 插件。',
 
       'errorCode.INVALID_JSON': '请求数据格式无效（JSON 解析失败）。',
       'errorCode.INVALID_MODEL': '未知的子代理模型档位。',
@@ -218,7 +219,7 @@
       'error.httpStatus': '本机服务返回 HTTP {status}。',
     },
     en: {
-      'page.title': 'Pro-Flash Orchestrator',
+      'page.title': 'BatonHook',
       'masthead.langGroup': 'Switch interface language',
       'version.pending': 'Checking',
       'version.ariaPending': 'Panel version not loaded yet',
@@ -234,7 +235,7 @@
       'effective.disconnected': 'Local service offline',
       'effective.nativeLite': 'Native Orchestrator manages dispatch',
       'effective.envOverride': 'Env override · {items}',
-      'effective.hydrogenId': 'PRO_HYDROGEN_ID ({id})',
+      'effective.hydrogenId': '{envName} ({id})',
       'effective.hydrogenWorker': 'Hydrogen Worker',
       'effective.flashFallback': 'Flash Worker (fallback)',
       'effective.autoPending': 'Auto-route (probed at session start)',
@@ -269,7 +270,7 @@
       'orchMode.desc.pending': 'Pending',
       'orchMode.desc.coexist': 'Coexist: allows native edits & multi-wave dispatch while keeping read offloading, slicing & file locks',
       'orchMode.desc.liteFull': 'Lite-Full: also exempts main read quota; retains large-file guards, anti-recursion & file locks',
-      'orchMode.desc.envOverride': 'Pinned to {mode} by PRO_ORCHESTRATOR_MODE env ({desc})',
+      'orchMode.desc.envOverride': 'Pinned to {mode} by {envName} env ({desc})',
 
       'telemetry.label': 'ROI & Stats',
       'telemetry.scopeGroup': 'Telemetry scope',
@@ -312,7 +313,7 @@
       'model.seg.pro': 'Pro',
 
       'effort.pending': 'Pending',
-      'model.desc.autoHydrogenId': 'Auto · prioritizes PRO_HYDROGEN_ID ({id})',
+      'model.desc.autoHydrogenId': 'Auto · prioritizes {envName} ({id})',
       'model.desc.autoHydrogen': 'Auto · resolves to Hydrogen Worker{source}',
       'model.desc.autoFlash': 'Auto · falls back to Flash Worker{source}',
       'model.desc.autoUnknown': 'Auto · probes Hydrogen capability at main session start',
@@ -326,7 +327,7 @@
       'taskTier.seg.auto': 'auto',
       'taskTier.desc.pending': 'Pending',
       'taskTier.desc.auto': 'Inferred from prompt & scope (baseline M: Read 3 · Write 2 · 1 batch; fanout cap set below)',
-      'taskTier.desc.autoEnv': 'Pinned to {tier} by PRO_TASK_TIER ({quota})',
+      'taskTier.desc.autoEnv': 'Pinned to {tier} by {envName} ({quota})',
       'taskTier.desc.S': 'Read 2 · Write 1 · 1 batch (fanout controlled independently below)',
       'taskTier.desc.M': 'Read 3 · Write 2 · 1 batch (fanout controlled independently below)',
       'taskTier.desc.L': 'Read 5 · Write 3 · 2 batches (fanout controlled independently below)',
@@ -337,14 +338,14 @@
       'maxFanout.desc.pending': 'Pending',
       'maxFanout.desc.auto': 'Main model decides concurrency by task modules; safety hard cap {cap}',
       'maxFanout.desc.fixed': 'Fixed cap: up to {cap} concurrent subagents per batch',
-      'maxFanout.desc.envOverride': 'Pinned to {value} by PRO_MAX_FANOUT env ({desc})',
+      'maxFanout.desc.envOverride': 'Pinned to {value} by {envName} env ({desc})',
 
       'guard.proPrefix': 'Pro / XHigh requires ',
       'guard.proSuffix': ' in the user message for this turn; otherwise it falls back to the default policy.',
 
-      'override.roleResearch': 'research {model}',
-      'override.roleSelf': 'self {model}',
-      'override.maxFanout': 'max fanout {value}',
+      'override.roleResearch': 'research {model}{source}',
+      'override.roleSelf': 'self {model}{source}',
+      'override.maxFanout': 'max fanout {value}{source}',
       'override.banner': 'Environment override active: {items} (panel saves do not override env vars).',
       'override.note': 'Active environment overrides (read-only): {items}.',
 
@@ -354,12 +355,12 @@
       'policy.part1': 'Native Orchestrator dispatches its own workers without panel tiers. Standard sessions check role env vars (',
       'policy.part2': ') first, then ',
       'policy.part3': ', then the panel tier. Under Auto, a valid ',
-      'policy.part4': ' takes precedence over the default policy.',
+      'policy.part4': ' takes precedence over the default policy (all compatible with legacy PRO_* vars).',
       'policy.tierPrefix': 'Turn ',
       'policy.tierMid': ' and ',
-      'policy.tierSuffix': ' env override the panel task scale setting.',
+      'policy.tierSuffix': ' (or PRO_TASK_TIER) env override the panel task scale setting.',
       'policy.fanoutPrefix': 'Env var ',
-      'policy.fanoutSuffix': ' (auto or 1–16) overrides the panel max fanout setting.',
+      'policy.fanoutSuffix': ' (or PRO_MAX_FANOUT, auto or 1–16) overrides the panel max fanout setting.',
 
       'lock.reloadRequired': 'Plugin updated — editing is locked until you reload the plugin in AGY and reload this panel.',
 
@@ -412,7 +413,7 @@
       'reasonCode.UNSUPPORTED_LAYOUT': 'This installation layout does not support panel updates.',
       'reasonCode.MISSING_MANIFEST': 'Plugin manifest is missing; cannot verify or update this install.',
       'reasonCode.READ_ERROR': 'Failed to read installation metadata; check file permissions.',
-      'reasonCode.PREVIEW_MODE': 'Browser preview does not update the real plugin.',
+      'reasonCode.PREVIEW_MODE': 'Browser preview does not update the real BatonHook plugin.',
 
       'errorCode.INVALID_JSON': 'Invalid JSON request payload.',
       'errorCode.INVALID_MODEL': 'Unknown subagent model tier.',
@@ -445,7 +446,9 @@
       if (queryLang && SUPPORTED.includes(queryLang)) return queryLang;
     } catch {}
     try {
-      const stored = normalizeLang(window.localStorage?.getItem(STORAGE_KEY));
+      const stored = normalizeLang(
+        window.localStorage?.getItem(STORAGE_KEY) || window.localStorage?.getItem(LEGACY_STORAGE_KEY)
+      );
       if (stored && SUPPORTED.includes(stored)) return stored;
     } catch {}
     const navLang = typeof navigator !== 'undefined' ? String(navigator.language || '') : '';

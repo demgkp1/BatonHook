@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, readBatonEnv } from './env.mjs';
 import {
   ALLOW,
   BUILD_LOCK_FILE,
@@ -1036,7 +1037,7 @@ function classifyBuildCommand(command) {
 }
 
 function getBuildLockWaitMs() {
-  const raw = process.env.PRO_BUILD_LOCK_WAIT_MS;
+  const raw = readBatonEnv('BUILD_LOCK_WAIT_MS');
   if (raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) {
     return Math.max(0, Number(raw));
   }
@@ -1149,7 +1150,7 @@ function decide() {
     return deny(
       isFanoutOnly ? 'fanout-settings-json' : isBypassOnly ? 'bypass-turn-json' : 'mode-json',
       isFanoutOnly
-        ? '【安全拦截】禁止通过命令修改 fanout-settings.json。单批并发上限只能由用户在面板配置或通过 PRO_MAX_FANOUT 环境变量设置。'
+        ? '【安全拦截】禁止通过命令修改 fanout-settings.json。单批并发上限只能由用户在面板配置或通过 BATON_MAX_FANOUT / PRO_MAX_FANOUT 环境变量设置。'
         : isBypassOnly
           ? '【安全拦截】禁止通过命令修改 bypass-turn.json。单轮直行旁路只能由用户在面板手动武装。'
           : '【安全拦截】禁止通过命令修改 mode.json。运行模式为用户安全配置，只能由用户在 .state/mode.json 手动配置。',
@@ -1179,7 +1180,7 @@ function decide() {
       status: 'allowed',
       ...(child.auditBatchId || parent?.auditBatchId ? { auditBatchId: child.auditBatchId || parent.auditBatchId } : {}),
     };
-    const thrashLimit = Math.max(2, Number(process.env.PRO_THRASH_LIMIT) || 3);
+    const thrashLimit = Math.max(2, Number(readBatonEnv('THRASH_LIMIT')) || 3);
     const normCmd = entry.command.trim().replace(/\s+/g, ' ');
     const prevCommands = Array.isArray(child.subagentCommands) ? child.subagentCommands : [];
     let consecutiveSame = 0;
@@ -1285,7 +1286,7 @@ function decide() {
   );
   const readBypass = directBypass || mentions(payload, '[ALLOW-READ]');
   const writeBypass = directBypass || mentions(payload, '[ALLOW-WRITE]') ||
-    mentions(payload, '[FORCE-PRO]') || mentions(payload, '[FORCE-ARGON]');
+    mentions(payload, '[FORCE-BATON]') || mentions(payload, '[FORCE-PRO]') || mentions(payload, '[FORCE-ARGON]');
 
   const wsWrites = intent.writes.filter((w) => w.inWorkspace && !w.exempt);
   if (!nativeWriteExempt && !writeBypass && wsWrites.length > 0) {
@@ -1461,7 +1462,7 @@ if (isDirectMain) {
   } catch (error) {
     const errAdapter = adapterFor(getHarness() !== 'antigravity' ? getHarness() : detectHarness());
     output(errAdapter.failClosedOnError && currentMode() === 'enforce'
-      ? { decision: 'deny', reason: `${errAdapter.id} guard failed safely: ` + String(error.message || error).slice(0, 160) }
+      ? { decision: 'deny', reason: `${BRAND_NAME} (${errAdapter.id}) guard failed safely: ` + String(error.message || error).slice(0, 160) }
       : ALLOW);
   }
 }

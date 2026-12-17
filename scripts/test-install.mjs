@@ -10,7 +10,7 @@ import { ROOT_DIR, runtimeEntries, validateRuntimePath } from './runtime-files.m
 import { createReleaseZip, verifyZipLayout, resolveTag } from './package.mjs';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pfo-install-test-'));
-const target = path.join(TMP, 'pro-flash-orchestrator');
+const target = path.join(TMP, 'batonhook');
 const stateDir = path.join(target, '.state');
 const panelFiles = ['sidecar.json', 'main.mjs', 'index.html', 'style.css', 'i18n.js', 'app.js'].map(name => 'sidecars/panel/' + name);
 fs.mkdirSync(stateDir, { recursive: true });
@@ -42,14 +42,14 @@ try {
   });
   test('dry run validates the layout without creating plugin files', () => {
     const out = installRuntime(target, { dryRun: true });
-    assert.equal(out.files, 18 + panelFiles.length);
+    assert.equal(out.files, 20 + panelFiles.length);
     assert.equal(fs.existsSync(path.join(target, 'plugin.json')), false);
     assert.equal(fs.existsSync(path.join(target, 'sidecars')), false);
     checkState();
   });
   test('Antigravity install contains only runtime files and keeps user state', () => {
     const out = installRuntime(target);
-    assert.equal(out.files, 18 + panelFiles.length);
+    assert.equal(out.files, 20 + panelFiles.length);
     const agyFiles = runtimeEntries({ platform: 'antigravity' }).map(({ to }) => to);
     assert(agyFiles.includes('scripts/post-tool-use.mjs'), 'scripts/post-tool-use.mjs');
     assert.deepEqual(agyFiles.filter(file => file.startsWith('sidecars/')).sort(), [...panelFiles].sort());
@@ -103,7 +103,7 @@ try {
   });
   test('Git checkouts, unsafe target directories and protected manifest paths are rejected', () => {
     // A worktree may live in a differently named folder; the name check then fires first.
-    const rootNamed = path.basename(ROOT_DIR).toLowerCase() === 'pro-flash-orchestrator';
+    const rootNamed = path.basename(ROOT_DIR).toLowerCase() === 'batonhook';
     assert.throws(() => installRuntime(ROOT_DIR), rootNamed ? /separate/ : /separate|must be named/);
     assert.throws(() => installRuntime(TMP), /must be named/);
     fs.mkdirSync(path.join(target, '.git'));
@@ -117,9 +117,9 @@ try {
   test('runtime release excludes all maintenance files and includes cross-platform adapters', () => {
     const result = createReleaseZip({ worktree: true, runtime: true, outFile: path.join(TMP, 'runtime.zip') });
     const entries = verifyZipLayout(result.outFile, runtimeEntries().map((file) => file.to));
-    assert(entries.includes('pro-flash-orchestrator/hooks/codex-hooks.json'));
-    assert(entries.includes('pro-flash-orchestrator/hooks/claude-settings-hooks.json'));
-    assert(entries.includes('pro-flash-orchestrator/README.md'));
+    assert(entries.includes('batonhook/hooks/codex-hooks.json'));
+    assert(entries.includes('batonhook/hooks/claude-settings-hooks.json'));
+    assert(entries.includes('batonhook/README.md'));
     assert(!entries.some((file) => /scripts\/(?:doctor|test-|package|install|runtime-files)/.test(file)));
     assert(!entries.some((file) => file.includes('.maintenance')));
     checkState();
@@ -127,8 +127,8 @@ try {
   test('complete source archives remain available separately', () => {
     const result = createReleaseZip({ worktree: true, runtime: false, outFile: path.join(TMP, 'source.zip') });
     const entries = verifyZipLayout(result.outFile);
-    assert(entries.includes('pro-flash-orchestrator/scripts/test-install.mjs'));
-    assert(entries.includes('pro-flash-orchestrator/runtime-files.json'));
+    assert(entries.includes('batonhook/scripts/test-install.mjs'));
+    assert(entries.includes('batonhook/runtime-files.json'));
     assert(!entries.some((file) => file.includes('.maintenance')));
   });
 } finally {

@@ -41,9 +41,11 @@ async function test(name, fn) {
   }
 }
 
-const NAME = 'pro-flash-orchestrator';
-const API = `https://api.github.com/repos/demgkp1/${NAME}/releases/latest`;
+const NAME = 'batonhook';
+const REPO_NAME = 'BatonHook';
+const API = `https://api.github.com/repos/demgkp1/${REPO_NAME}/releases/latest`;
 const updateScript = path.join(ROOT_DIR, 'scripts', 'update.mjs');
+const envScript = path.join(ROOT_DIR, 'scripts', 'env.mjs');
 const versionFile = root => path.join(root, 'plugin.json');
 const updateCache = root => path.join(root, '.state', 'update-check.json');
 function write(file, content) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); }
@@ -52,6 +54,7 @@ function fixture(root, version = '0.7.7') {
   write(path.join(root, 'hooks.json'), '{"old":true}');
   write(path.join(root, 'scripts', 'lib.mjs'), '// original\n');
   fs.copyFileSync(updateScript, path.join(root, 'scripts', 'update.mjs'));
+  fs.copyFileSync(envScript, path.join(root, 'scripts', 'env.mjs'));
   return root;
 }
 function freshPanel(root) { return import(pathToFileURL(path.join(root, 'scripts', 'update.mjs')).href); }
@@ -97,7 +100,7 @@ function zip(entries, descriptor = false) {
 
 function release(version = '0.8.0', bytes = zip(entries(version))) {
   const tag = `v${version}`, name = `${NAME}-antigravity-${tag}.zip`;
-  const url = `https://github.com/demgkp1/${NAME}/releases/download/${tag}/${name}`;
+  const url = `https://github.com/demgkp1/${REPO_NAME}/releases/download/${tag}/${name}`;
   const asset = { name, browser_download_url: url, size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` };
   return { tag_name: tag, draft: false, prerelease: false, assets: [
     { ...asset, name: `${NAME}-codex-${tag}.zip`, browser_download_url: 'https://invalid.test/codex.zip' }, asset] };
@@ -107,7 +110,7 @@ async function withFeed(metadata, bytes, action) {
   globalThis.fetch = async (url, opts) => {
     assert.equal(opts.redirect, 'manual'); calls.push(url);
     if (url === API) return Response.json(metadata);
-    assert(bytes && url === `https://github.com/demgkp1/${NAME}/releases/download/${metadata.tag_name}/${NAME}-antigravity-${metadata.tag_name}.zip`,
+    assert(bytes && url === `https://github.com/demgkp1/${REPO_NAME}/releases/download/${metadata.tag_name}/${NAME}-antigravity-${metadata.tag_name}.zip`,
       'Panel must use the exact AGY asset URL, never an env override / arbitrary host');
     return new Response(bytes);
   };
@@ -150,7 +153,7 @@ try {
       checkedAt: Date.now(),
       currentVersion: '0.6.1',
       latestVersion: '9.9.9',
-      releaseUrl: 'https://github.com/demgkp1/pro-flash-orchestrator/releases/latest',
+      releaseUrl: 'https://github.com/demgkp1/BatonHook/releases/latest',
     }));
 
     const notice = readUpdateNotice(
@@ -560,8 +563,8 @@ try {
     const codexEntries = runtimeEntries({ platform: 'codex' }).map((e) => e.to);
     assert(!codexEntries.includes('scripts/check-update-worker.mjs'), 'Codex runtime must not contain scripts/check-update-worker.mjs');
     assert(!codexEntries.includes('scripts/update.mjs'), 'Codex runtime must not contain scripts/update.mjs');
-    assert.equal(codexEntries.length, 17, 'Codex runtime entries count must remain 17');
-    assert.equal(agyEntries.length, 24, 'Antigravity runtime entries count must remain 24');
+    assert.equal(codexEntries.length, 19, 'Codex runtime entries count must remain 19');
+    assert.equal(agyEntries.length, 26, 'Antigravity runtime entries count must remain 26');
   });
 
   // --------------------------------------------------------------------------

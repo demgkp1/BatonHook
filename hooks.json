@@ -1,5 +1,5 @@
 {
-  "pro-role-injection": {
+  "baton-role-injection": {
     "enabled": true,
     "SessionStart": [
       {
@@ -9,7 +9,7 @@
       }
     ]
   },
-  "pro-drift-nudge": {
+  "baton-drift-nudge": {
     "enabled": true,
     "PreInvocation": [
       {
@@ -19,7 +19,7 @@
       }
     ]
   },
-  "pro-subagent-guard": {
+  "baton-subagent-guard": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -34,7 +34,7 @@
       }
     ]
   },
-  "pro-write-guard": {
+  "baton-write-guard": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -49,7 +49,7 @@
       }
     ]
   },
-  "pro-read-guard": {
+  "baton-read-guard": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -64,7 +64,7 @@
       }
     ]
   },
-  "pro-command-guard": {
+  "baton-command-guard": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -79,7 +79,7 @@
       }
     ]
   },
-  "pro-post-tool-use": {
+  "baton-post-tool-use": {
     "enabled": true,
     "PostToolUse": [
       {

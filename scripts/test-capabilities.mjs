@@ -233,7 +233,7 @@ await test('ordinary AGY dispatches satisfy the host Model enum and Hydrogen inh
       const effective={...args,...out.overwrite};
       assert(allowed.has(effective.Model),modelName+': '+effective.Model);
       assert.equal(effective.Model,/hydrogen/i.test(modelName)?'inherit':'flash');
-      assert(effective.Prompt.includes('[PRO-CONTRACT]'));
+      assert(effective.Prompt.includes('[BATON-CONTRACT]'));
     }
   }
 });
@@ -246,7 +246,7 @@ await test('guard-subagent rewrites Model="flash_lite" to Model="flash" under Ge
       assert.equal(decision(out),'allow');
       const effective={...args,...out.overwrite};
       assert.equal(effective.Model,'flash');
-      assert(effective.Prompt.includes('[PRO-CONTRACT]'));
+      assert(effective.Prompt.includes('[BATON-CONTRACT]'));
     }
   }
 });
@@ -285,7 +285,7 @@ await test('native Orchestrator preserves routing except for explicitly unauthor
       assert.equal(decision(out),'allow');
       assert.deepEqual(Object.keys(out.overwrite).sort(),Model==='pro'?['Model','Prompt']:['Prompt']);
       assert.equal(({...args,...out.overwrite}).Model,Model==='pro'?'flash':Model);
-      assert(out.overwrite.Prompt.includes('[PRO-CONTRACT]'));
+      assert(out.overwrite.Prompt.includes('[BATON-CONTRACT]'));
       const again=hook('guard-subagent.mjs',base('native-route-'+index+'-'+modelIndex,
         {...extra,toolCall:{name:'invoke_subagent',args:{...args,...out.overwrite}}}),env);
       assert.equal(again.overwrite,undefined,'contract injection must be idempotent');
@@ -400,7 +400,7 @@ await test('relaxed dispatch retains six reads and mints two audit slices',()=>{
   const state=lib.readSession('flash-dispatch');assert.equal(state.maxReadsAllowed,6);assert.equal(state.auditSliceQuota,2);assert.equal(state.phase,'audit');
 });
 await test('ACL availability does not emit an unsupported default Model value',()=>{
-  for(const hasHydrogen of [true,false]){cache({hasHydrogen});const out=hook('guard-subagent.mjs',dispatch('route-'+hasHydrogen));assert.equal(out.overwrite.Model,'flash');assert(out.overwrite.Prompt.includes('[PRO-CONTRACT]'));}
+  for(const hasHydrogen of [true,false]){cache({hasHydrogen});const out=hook('guard-subagent.mjs',dispatch('route-'+hasHydrogen));assert.equal(out.overwrite.Model,'flash');assert(out.overwrite.Prompt.includes('[BATON-CONTRACT]'));}
 });
 await test('startup runs one probe then reuses it for another session',()=>{
   const out=hook('session-start.mjs',base('start-one'));assert.match(message(out),/hydrogen-worker/);assert.match(message(out),/Model=\\"flash\\"/);assert.equal(probeCount(),1);

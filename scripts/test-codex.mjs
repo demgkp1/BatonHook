@@ -18,7 +18,7 @@ const {runtimeEntries}=await import('./runtime-files.mjs');
 const {validateMarketplaceFiles}=await import('./publish-codex-marketplace.mjs');
 const {tierStats}=await import('./report.mjs');
 const live=await import('./test-codex-live.mjs');
-const control=path.join(process.env.CODEX_HOME,'plugin-data','pro-flash-orchestrator');
+const control=path.join(process.env.CODEX_HOME,'plugin-data','batonhook');
 const verificationFile=path.join(process.env.PRO_STATE_DIR,'worker-verification.json');
 fs.mkdirSync(process.env.CODEX_HOME,{recursive:true});
 fs.mkdirSync(control,{recursive:true});
@@ -75,19 +75,19 @@ await test('verified message dispatch preserves arguments and uses independent w
  const out=call('PreToolUse',{tool_name:'spawn_agent',tool_input:{message:'Fix file a.js',task_name:'fix_a',fork_turns:'all',model:'gpt-6.1-sol'}});
  const input=out.hookSpecificOutput.updatedInput;
  assert.equal(input.model,cfg.workerModel);assert.equal(input.reasoning_effort,'low');assert.equal(input.fork_turns,'none');
- assert.equal(input.task_name,'fix_a');assert(input.message.includes('[PRO-CONTRACT]'));assert(!('prompt' in input));
+ assert.equal(input.task_name,'fix_a');assert(input.message.includes('[BATON-CONTRACT]'));assert(!('prompt' in input));
 });
 await test('prompt-based spawn shape is preserved',()=>{
  const out=call('PreToolUse',{tool_name:'spawn_agent',tool_input:{prompt:'Explore module',agent_type:'explorer',fork_context:true}});
- const input=out.hookSpecificOutput.updatedInput;assert(input.prompt.includes('[PRO-CONTRACT]'));assert.equal(input.fork_context,false);assert.equal(input.agent_type,'explorer');
+ const input=out.hookSpecificOutput.updatedInput;assert(input.prompt.includes('[BATON-CONTRACT]'));assert.equal(input.fork_context,false);assert.equal(input.agent_type,'explorer');
 });
 await test('namespaced native spawn preserves message prompt context and forced model arguments',()=>{
  call('UserPromptSubmit',{session_id:'native-shape',turn_id:'native-1',prompt:'ordinary'});
  const first=call('PreToolUse',{session_id:'native-shape',turn_id:'native-1',tool_name:'collaboration.spawn_agent',tool_input:{message:'Implement bounded change',prompt:'preserve secondary prompt',context:{ticket:'SEC-52'},model:'gpt-6.1-sol',task_name:'native_shape'}}).hookSpecificOutput.updatedInput;
- assert(first.message.includes('[PRO-CONTRACT]'));assert.equal(first.prompt,'preserve secondary prompt');assert.deepEqual(first.context,{ticket:'SEC-52'});assert.equal(first.model,cfg.workerModel);
+ assert(first.message.includes('[BATON-CONTRACT]'));assert.equal(first.prompt,'preserve secondary prompt');assert.deepEqual(first.context,{ticket:'SEC-52'});assert.equal(first.model,cfg.workerModel);
  call('UserPromptSubmit',{session_id:'native-forced',turn_id:'native-2',prompt:'[FORCE-PRO] retain requested profile'});
  const forced=call('PreToolUse',{session_id:'native-forced',turn_id:'native-2',tool_name:'functions.collaboration.spawn_agent',tool_input:{prompt:'Review architecture',context:'keep-context',model:'gpt-6.1-sol',reasoning_effort:'high'}}).hookSpecificOutput.updatedInput;
- assert(forced.prompt.includes('[PRO-CONTRACT]'));assert.equal(forced.context,'keep-context');assert.equal(forced.model,'gpt-6.1-sol');assert.equal(forced.reasoning_effort,'high');
+ assert(forced.prompt.includes('[BATON-CONTRACT]'));assert.equal(forced.context,'keep-context');assert.equal(forced.model,'gpt-6.1-sol');assert.equal(forced.reasoning_effort,'high');
 });
 await test('native parent tool correlations do not change caller role',()=>{
  proof();
@@ -100,7 +100,7 @@ await test('native parent tool correlations do not change caller role',()=>{
    tool_input:{message:'[FLASH-WORKER][PRO-CONTRACT] bounded task '+i,task_name:'role_task_'+i}});
   assert.equal(out.hookSpecificOutput?.permissionDecision,'allow',JSON.stringify(out));
   assert.equal(out.hookSpecificOutput.updatedInput.model,cfg.workerModel);
-  assert(out.hookSpecificOutput.updatedInput.message.includes('[PRO-PARENT:'+session_id+']'));
+  assert(out.hookSpecificOutput.updatedInput.message.includes('[BATON-PARENT:'+session_id+']'));
  }
  const state=runtime.readJson(path.join(process.env.PRO_STATE_DIR,'sessions',session_id+'.json'));
  assert.equal(state.currentBatchSpawns,3);assert.equal(state.auditSliceQuota,6);
@@ -119,7 +119,7 @@ await test('parallel native parent tool correlations share one spawn batch',asyn
   assert.equal(outcome.status,'fulfilled',String(outcome.reason));
   assert.equal(outcome.value.hookSpecificOutput?.permissionDecision,'allow',JSON.stringify(outcome.value));
   assert.equal(outcome.value.hookSpecificOutput.updatedInput.model,cfg.workerModel);
-  assert(outcome.value.hookSpecificOutput.updatedInput.message.includes('[PRO-PARENT:'+session_id+']'));
+  assert(outcome.value.hookSpecificOutput.updatedInput.message.includes('[BATON-PARENT:'+session_id+']'));
  }
  const state=runtime.readJson(path.join(process.env.PRO_STATE_DIR,'sessions',session_id+'.json'));
  assert.equal(state.currentBatchSpawns,3);assert.equal(state.auditSliceQuota,6);
@@ -142,7 +142,7 @@ await test('flattened native tool names enforce model contract context and recur
   call('UserPromptSubmit',{session_id,prompt:'bounded native worker'});
   const input=call('PreToolUse',{session_id,tool_name,tool_input:{message:'Implement bounded change',prompt:'secondary',context:{ticket:52},model:'gpt-6-astra',reasoning_effort:'high',fork_turns:'all',task_name:'flat'}}).hookSpecificOutput.updatedInput;
   assert.equal(input.model,cfg.workerModel);assert.equal(input.reasoning_effort,'low');assert.equal(input.fork_turns,'none');
-  assert(input.message.includes('[PRO-CONTRACT]'));assert.equal(input.prompt,'secondary');assert.deepEqual(input.context,{ticket:52});
+  assert(input.message.includes('[BATON-CONTRACT]'));assert.equal(input.prompt,'secondary');assert.deepEqual(input.context,{ticket:52});
   assert(denied(call('PreToolUse',{session_id,agent_id:'flat-worker',tool_name,tool_input:{message:'nested'}})));
  }
 });
@@ -155,7 +155,7 @@ await test('flattened spawn does not bypass verification or per-turn quota',()=>
 await test('flattened followups preserve arguments and append the worker contract',()=>{
  for(const tool_name of ['collaborationfollowup_task','collaborationsend_message','collaboration.followup_task']) {
   const input=call('PreToolUse',{session_id:'flat-followup',tool_name,tool_input:{target:'existing-worker',message:'Focused correction',context:{retain:true}}}).hookSpecificOutput.updatedInput;
-  assert(input.message.includes('[PRO-CONTRACT]'));assert.equal(input.target,'existing-worker');assert.deepEqual(input.context,{retain:true});
+  assert(input.message.includes('[BATON-CONTRACT]'));assert.equal(input.target,'existing-worker');assert.deepEqual(input.context,{retain:true});
  }
  for(const tool_name of ['collaborationwait_agent','collaborationinterrupt_agent'])assert(!denied(call('PreToolUse',{tool_name,tool_input:{target:'existing-worker'}})));
 });
@@ -295,7 +295,7 @@ await test('selected environment and login credentials participate in the provid
 });
 await test('real worker proof requires the configured observed reasoning effort',()=>{
  const executable=path.join(temp,'exec');
- fs.writeFileSync(executable,`const fs=require('node:fs'),path=require('node:path');\nconst args=process.argv.slice(2),prompt=args.join(' '),marker=(prompt.match(/PFO_PROBE_[a-f0-9]+/)||[''])[0],model=args[args.indexOf('--model')+1]||'',effort=process.env.PFO_PROBE_EFFORT||'';\nconst id='fixture-thread',dir=path.join(process.env.CODEX_HOME,'sessions');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,id+'.jsonl'),JSON.stringify({type:'turn_context',payload:{model,effort}})+'\\n');\nfor(const row of [{type:'thread.started',thread_id:id},{type:'item.completed',item:{type:'agent_message',text:marker}},{type:'turn.completed',usage:{input_tokens:2,output_tokens:1}}])console.log(JSON.stringify(row));\n`);
+ fs.writeFileSync(executable,`const fs=require('node:fs'),path=require('node:path');\nconst args=process.argv.slice(2),prompt=args.join(' '),marker=(prompt.match(/(?:BATON|PFO)_PROBE_[a-f0-9]+/)||[''])[0],model=args[args.indexOf('--model')+1]||'',effort=process.env.PFO_PROBE_EFFORT||'';\nconst id='fixture-thread',dir=path.join(process.env.CODEX_HOME,'sessions');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,id+'.jsonl'),JSON.stringify({type:'turn_context',payload:{model,effort}})+'\\n');\nfor(const row of [{type:'thread.started',thread_id:id},{type:'item.completed',item:{type:'agent_message',text:marker}},{type:'turn.completed',usage:{input_tokens:2,output_tokens:1}}])console.log(JSON.stringify(row));\n`);
  const oldBin=process.env.PFO_CODEX_BIN,oldEffort=process.env.PFO_PROBE_EFFORT;
  try {
   process.env.PFO_CODEX_BIN=process.execPath;process.env.PFO_PROBE_EFFORT='high';
@@ -341,41 +341,41 @@ await test('telemetry summarizes numeric model usage without carrying error secr
  assert(!JSON.stringify(summary).includes('hidden-one'));assert(!JSON.stringify(summary).includes('hidden-two'));
 });
 await test('native deployment preserves controls and uses the marketplace source layout',async()=>{
- const target=path.join(temp,'marketplace','pro-flash-orchestrator');
+ const target=path.join(temp,'marketplace','batonhook');
  const result=await maintenance.installCodex({target,register:false});assert(result.files>0);
  const before=fs.readFileSync(path.join(control,'config.json'));
- const obsoleteRel='plugins/pro-flash-orchestrator/scripts/legacy-report.mjs',obsolete=path.join(target,obsoleteRel);
+ const obsoleteRel='plugins/batonhook/scripts/legacy-report.mjs',obsolete=path.join(target,obsoleteRel);
  fs.mkdirSync(path.dirname(obsolete),{recursive:true});fs.writeFileSync(obsolete,'owned obsolete fixture');
- const markerFile=path.join(target,'.pfo-marketplace.json'),marker=runtime.readJson(markerFile);marker.files.push(obsoleteRel);runtime.writeJson(markerFile,marker);
+ const markerFile=path.join(target,'.batonhook-marketplace.json'),marker=runtime.readJson(markerFile);marker.files.push(obsoleteRel);runtime.writeJson(markerFile,marker);
  runtime.writeJson(path.join(control,'deployment.json'),{wiring:{source:'fixture-wiring'},custom:'preserve'});
  assert((await maintenance.installCodex({target,register:false})).changed>=1);assert(!fs.existsSync(obsolete));
  assert.equal((await maintenance.installCodex({target,register:false})).changed,0);
  const deployment=runtime.readJson(path.join(control,'deployment.json'));assert.deepEqual(deployment.wiring,{source:'fixture-wiring'});assert.equal(deployment.custom,'preserve');
  assert(fs.readFileSync(path.join(control,'config.json')).equals(before));
  assert(fs.existsSync(path.join(target,'.agents/plugins/marketplace.json')));
- const manifest=runtime.readJson(path.join(target,'plugins/pro-flash-orchestrator/plugin.json'));
+ const manifest=runtime.readJson(path.join(target,'plugins/batonhook/plugin.json'));
  assert.equal(manifest.version,runtime.readJson(path.join(root,'plugin.json')).version);
- assert(!fs.existsSync(path.join(target,'plugins/pro-flash-orchestrator/sidecars')));
- assert.equal(runtime.readJson(path.join(target,'plugins/pro-flash-orchestrator/.codex-plugin/plugin.json')).hooks,'./hooks/hooks.json');
+ assert(!fs.existsSync(path.join(target,'plugins/batonhook/sidecars')));
+ assert.equal(runtime.readJson(path.join(target,'plugins/batonhook/.codex-plugin/plugin.json')).hooks,'./hooks/hooks.json');
 });
 await test('native compatibility wiring preserves other hooks and invalidates review on code changes',async()=>{
- const {connectNativeHooks}=setup;const target=path.join(temp,'bridge','pro-flash-orchestrator');
+ const {connectNativeHooks}=setup;const target=path.join(temp,'bridge','batonhook');
  await maintenance.installCodex({target,register:false});const hookFile=path.join(temp,'user-hooks.json');
  runtime.writeJson(hookFile,{description:'keep',hooks:{Stop:[{hooks:[{type:'command',command:'echo keep'}]}]}});
- const pluginRoot=path.join(target,'plugins/pro-flash-orchestrator');
+ const pluginRoot=path.join(target,'plugins/batonhook');
  assert(connectNativeHooks(pluginRoot,{hookFile}).changed);assert(!connectNativeHooks(pluginRoot,{hookFile}).changed);
  const first=fs.readFileSync(hookFile,'utf8');fs.appendFileSync(path.join(pluginRoot,'scripts/codex-hook.mjs'),'\n// fixture update\n');
  assert(connectNativeHooks(pluginRoot,{hookFile}).changed);assert.notEqual(fs.readFileSync(hookFile,'utf8'),first);
  connectNativeHooks(pluginRoot,{hookFile,remove:true});const after=runtime.readJson(hookFile);assert.equal(after.description,'keep');assert.deepEqual(Object.keys(after.hooks),['Stop']);
 });
 await test('standalone report uses the Codex control directory without a harness environment variable',()=>{
- const target=path.join(temp,'marketplace','pro-flash-orchestrator'),home=path.join(temp,'report-home');
- const data=path.join(home,'plugin-data','pro-flash-orchestrator');fs.mkdirSync(data,{recursive:true});
+ const target=path.join(temp,'marketplace','batonhook'),home=path.join(temp,'report-home');
+ const data=path.join(home,'plugin-data','batonhook');fs.mkdirSync(data,{recursive:true});
  fs.writeFileSync(path.join(data,'decisions.jsonl'),JSON.stringify({ts:new Date().toISOString(),hook:'session-start',action:'inject',strategy:'report-codex-fixture'})+'\n');
  const out=spawnSync(process.execPath,[path.join(target,'report.mjs')],{encoding:'utf8',windowsHide:true,
    env:{...process.env,CODEX_HOME:home,PRO_HARNESS:'',PRO_STATE_DIR:'',PLUGIN_DATA:''}});
  assert.equal(out.status,0,out.stderr);assert(out.stdout.includes('report-codex-fixture: 1'));
- assert(!fs.existsSync(path.join(target,'plugins/pro-flash-orchestrator','.state')));
+ assert(!fs.existsSync(path.join(target,'plugins/batonhook','.state')));
 });
 await test('native bridge removal preserves unrelated commands in the same hook group',()=>{
  const hookFile=path.join(temp,'mixed-user-hooks.json');
@@ -405,16 +405,16 @@ await test('both platform ZIPs use exact independent allowlists',()=>{
  validateMarketplaceFiles(marketplace,'v'+version);
  const options={worktree:true,runtime:true,outDir:temp};
  const codex=pack.createReleaseZip({...options,platform:'codex'});
- assert.equal(path.basename(codex.outFile),`pro-flash-orchestrator-codex-v${version}.zip`);
- const entries=pack.verifyZipLayout(codex.outFile,marketplace.map(e=>e.to),{prefix:'pro-flash-orchestrator-codex/',required:['plugins/pro-flash-orchestrator/plugin.json']});
+ assert.equal(path.basename(codex.outFile),`batonhook-codex-v${version}.zip`);
+ const entries=pack.verifyZipLayout(codex.outFile,marketplace.map(e=>e.to),{prefix:'batonhook-codex/',required:['plugins/batonhook/plugin.json']});
  for(const file of updaterFiles)assert(!entries.some(e=>e.endsWith('/'+file)),'Codex ZIP must exclude '+file);
  assert(!entries.some(isSidecar),'Codex ZIP must exclude AGY sidecars');
  assert(!entries.some(e=>e.includes('scripts/install.mjs')||e.includes('scripts/test-')||e.includes('scripts/doctor.mjs')||e.includes('scripts/session-start.mjs')));
  const native=pack.createReleaseZip({...options,platform:'antigravity'});
- assert.equal(path.basename(native.outFile),`pro-flash-orchestrator-antigravity-v${version}.zip`);
+ assert.equal(path.basename(native.outFile),`batonhook-antigravity-v${version}.zip`);
  const nativeEntries=pack.verifyZipLayout(native.outFile,runtimeEntries({platform:'antigravity'}).map(e=>e.to));
- assert.equal(nativeEntries.filter(e=>!e.endsWith('/')).length,18+panelFiles.length);
- for(const file of [...updaterFiles,...panelFiles])assert(nativeEntries.includes('pro-flash-orchestrator/'+file),'AGY ZIP must retain '+file);
+ assert.equal(nativeEntries.filter(e=>!e.endsWith('/')).length,20+panelFiles.length);
+ for(const file of [...updaterFiles,...panelFiles])assert(nativeEntries.includes('batonhook/'+file),'AGY ZIP must retain '+file);
 });
 await test('UserPromptSubmit resolves XL tier from git changedFiles and M in empty non-git dir',()=>{
  const repoDir=path.join(temp,'tier-git-repo');

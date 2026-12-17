@@ -87,7 +87,7 @@ await test('install merges hooks, preserves foreign entries, installs rules + ag
   assert.ok(all.includes('cursor-hook.mjs'), 'cursor hook registered');
   assert.ok(all.includes('./hooks/format.sh'), 'foreign hook preserved');
   assert.ok(hooks.hooks.beforeShellExecution.some((e) => e.command.includes('cursor-hook.mjs')));
-  assert.ok(fs.existsSync(path.join(CURSOR_HOME, 'rules', 'pro-flash-orchestrator.mdc')));
+  assert.ok(fs.existsSync(path.join(CURSOR_HOME, 'rules', 'batonhook.mdc')));
   assert.ok(fs.existsSync(path.join(CURSOR_HOME, 'agents', 'flash-research.md')));
   assert.ok(fs.existsSync(path.join(CURSOR_HOME, 'agents', 'flash-worker.md')));
   assert.ok(fs.existsSync(path.join(result.installDir, 'scripts', 'cursor-hook.mjs')), 'runtime installed');
@@ -97,7 +97,7 @@ await test('runtime manifest includes the cursor adapter set only for cursor/all
   const { runtimeEntries } = await import('./runtime-files.mjs');
   const cursorFiles = runtimeEntries({ platform: 'cursor' }).map((e) => e.to);
   assert.ok(cursorFiles.includes('scripts/cursor-hook.mjs'));
-  assert.ok(cursorFiles.includes('adapters/cursor/rules/pro-flash-orchestrator.mdc'));
+  assert.ok(cursorFiles.includes('adapters/cursor/rules/batonhook.mdc'));
   assert.ok(!cursorFiles.includes('hooks/codex-hooks.json'));
   const agyFiles = runtimeEntries({ platform: 'antigravity' }).map((e) => e.to);
   assert.ok(!agyFiles.includes('scripts/cursor-hook.mjs'));
@@ -113,7 +113,7 @@ await test('doctor passes after install', () => {
 await test('sessionStart injects the L1 status card', () => {
   const out = run('scripts/cursor-hook.mjs', base('sessionStart', { session_id: 'conv-cursor-1' }));
   assert.ok(out.additional_context.includes('L1'));
-  assert.ok(out.additional_context.includes('Pro-Flash Orchestrator'));
+  assert.ok(out.additional_context.includes('BatonHook'));
 });
 
 await test('beforeSubmitPrompt never blocks and runs turn bookkeeping', () => {
@@ -163,7 +163,7 @@ await test('afterFileEdit records observed edits for audit accounting', () => {
     file_path: target, edits: [{ old_string: 'a', new_string: 'b' }],
   }));
   assert.deepEqual(out, {});
-  const stateFile = path.join(CURSOR_HOME, 'plugin-data', 'pro-flash-orchestrator', 'sessions', 'conv-cursor-1.json');
+  const stateFile = path.join(CURSOR_HOME, 'plugin-data', 'batonhook', 'sessions', 'conv-cursor-1.json');
   const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   assert.ok(Array.isArray(state.observedEdits) && state.observedEdits.includes(target));
 });
@@ -176,7 +176,7 @@ await test('preToolUse passes through unknown tools and MCP observe allows', () 
 });
 
 const readSession = (convId) => JSON.parse(fs.readFileSync(
-  path.join(CURSOR_HOME, 'plugin-data', 'pro-flash-orchestrator', 'sessions', `${convId}.json`), 'utf8'));
+  path.join(CURSOR_HOME, 'plugin-data', 'batonhook', 'sessions', `${convId}.json`), 'utf8'));
 
 await test('preToolUse(Read) soft-slices large files and beforeReadFile consumes token without double-counting', () => {
   const conv = 'conv-read-slice';
@@ -394,14 +394,14 @@ await test('preToolUse(Task) never injects model:"flash" into updated_input', ()
   }));
   assert.equal(withContractRewrite.permission, 'allow');
   assert.equal(withContractRewrite.updated_input?.model, 'claude-sonnet-4');
-  assert.ok(String(withContractRewrite.updated_input?.prompt || '').includes('[PRO-CONTRACT]'));
+  assert.ok(String(withContractRewrite.updated_input?.prompt || '').includes('[BATON-CONTRACT]'));
 
   const alreadyContracted = run('scripts/cursor-hook.mjs', base('preToolUse', {
     conversation_id: conv,
     tool_name: 'Task',
     tool_input: {
       subagent_type: 'generalPurpose',
-      prompt: `[FLASH-WORKER] bounded task\n\n[PRO-CONTRACT] done\n[PRO-PARENT:${conv}]`,
+      prompt: `[BATON-WORKER] bounded task\n\n[BATON-CONTRACT] done\n[BATON-PARENT:${conv}]`,
       model: 'claude-sonnet-4',
     },
   }));
@@ -522,7 +522,7 @@ await test('off mode writes no decision logs and sessionStart skips subagent inj
   const offHome = path.join(TMP, 'cursor-home-off');
   fs.mkdirSync(offHome, { recursive: true });
   const offEnv = { ...ENV, CURSOR_HOME: offHome, PRO_MODE: 'off' };
-  const logFile = path.join(offHome, 'plugin-data', 'pro-flash-orchestrator', 'decisions.jsonl');
+  const logFile = path.join(offHome, 'plugin-data', 'batonhook', 'decisions.jsonl');
 
   assert.deepEqual(run('scripts/cursor-hook.mjs', base('sessionStart'), offEnv), {});
   assert.deepEqual(run('scripts/cursor-hook.mjs', base('beforeSubmitPrompt', { prompt: 'hi' }), offEnv), { continue: true });
@@ -546,7 +546,7 @@ await test('standalone beforeReadFile logs slice-dropped when guard-read-file re
     content: '',
   }));
   assert.equal(out.permission, 'allow');
-  const logFile = path.join(CURSOR_HOME, 'plugin-data', 'pro-flash-orchestrator', 'decisions.jsonl');
+  const logFile = path.join(CURSOR_HOME, 'plugin-data', 'batonhook', 'decisions.jsonl');
   const rows = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(rows.some((r) => r.hook === 'cursor-runtime' && r.action === 'slice-dropped'));
 });
@@ -588,7 +588,7 @@ await test('uninstall strips only our hook entries', async () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(CURSOR_HOME, 'hooks.json'), 'utf8'));
   assert.ok(!JSON.stringify(hooks).includes('cursor-hook.mjs'));
   assert.ok(JSON.stringify(hooks).includes('./hooks/format.sh'), 'foreign hook still preserved');
-  assert.equal(fs.existsSync(path.join(CURSOR_HOME, 'rules', 'pro-flash-orchestrator.mdc')), false);
+  assert.equal(fs.existsSync(path.join(CURSOR_HOME, 'rules', 'batonhook.mdc')), false);
 });
 
 console.log(`\nCursor adapter: ${passed} passed, ${failures.length} failed`);

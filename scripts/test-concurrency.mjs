@@ -461,7 +461,7 @@ async function test4_recursionAndPollingGuards() {
   const contractRes = runHook('guard-subagent.mjs', invokeSelfPayload);
   assert.equal(contractRes.decision, 'allow');
   const injectedPrompt = contractRes.overwrite?.Prompt || '';
-  assert(injectedPrompt.includes('[PRO-CONTRACT]'), 'Prompt must contain [PRO-CONTRACT]');
+  assert(injectedPrompt.includes('[BATON-CONTRACT]'), 'Prompt must contain [BATON-CONTRACT]');
   assert(injectedPrompt.includes('【多代理并发安全与边界红线】'), 'Prompt must contain 【多代理并发安全与边界红线】');
   assert(injectedPrompt.includes('文件互斥红线'), 'Prompt must contain 文件互斥红线');
   assert(injectedPrompt.includes('精准局部测试红线'), 'Prompt must contain 精准局部测试红线');

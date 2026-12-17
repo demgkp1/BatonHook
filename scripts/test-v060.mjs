@@ -105,7 +105,7 @@ await test('release metadata, root prompt mirrors and legacy matcher sets stay s
   const {version}=JSON.parse(fs.readFileSync(path.join(ROOT,'plugin.json'),'utf8'));
   assert.match(version,/^\d+\.\d+\.\d+$/);
   assert.equal(lib.PLUGIN_VERSION,version);
-  for(const [mirror,canonical] of [['SKILL.md','skills/flash-dev/SKILL.md'],['AGENTS.md','rules/AGENTS.md']]) {
+  for(const [mirror,canonical] of [['SKILL.md','skills/baton/SKILL.md'],['AGENTS.md','rules/AGENTS.md']]) {
     const source=fs.readFileSync(path.join(ROOT,canonical),'utf8').replace(/\r\n/g,'\n');
     assert.equal(source.match(/^# .*?\(v(\d+\.\d+\.\d+)\b/m)?.[1],version,canonical);
     assert.equal(fs.readFileSync(path.join(ROOT,mirror),'utf8').replace(/\r\n/g,'\n'),source);
@@ -248,7 +248,7 @@ await test('Lite preserves recursion, polling, contracts and command restriction
   const env={PRO_ORCHESTRATOR_MODE:'lite-full'};
   assert.equal(decision(hook('guard-subagent.mjs',dispatch('lite-sub','self',{...extra,parentConversationId:'parent'}),env)),'deny');
   assert.equal(decision(hook('guard-subagent.mjs',base('lite-poll',{...extra,toolCall:{name:'manage_subagents',args:{Action:'list'}}}),env)),'deny');
-  assert(hook('guard-subagent.mjs',dispatch('lite-contract','self',extra),env).overwrite.Prompt.includes('[PRO-CONTRACT]'));
+  assert(hook('guard-subagent.mjs',dispatch('lite-contract','self',extra),env).overwrite.Prompt.includes('[BATON-CONTRACT]'));
   assert.equal(decision(hook('guard-command.mjs',command('lite-command','git log',extra),env)),'deny');
   assert.equal(decision(hook('guard-command.mjs',command('lite-dump','cat "'+big+'"',extra),env)),'allow','fixture is below the command dump byte limit');
   assert.equal(decision(hook('guard-command.mjs',command('lite-dump','cat "'+minified+'"',extra),env)),'allow');
@@ -468,7 +468,7 @@ await test('cross-platform dispatch output preserves task-specific models and th
       tool_input:{subagent_type:type,model:'inherit',prompt:'bounded task'}},
       {PRO_HARNESS:harness,PRO_WORKER_MODEL:'common',PRO_RESEARCH_MODEL:'hydrogen',PRO_SELF_MODEL:'flash'});
     assert.equal(out.hookSpecificOutput.updatedInput.model,type==='research'?'hydrogen':'flash');
-    assert(out.hookSpecificOutput.updatedInput.prompt.includes('[PRO-CONTRACT]'));
+    assert(out.hookSpecificOutput.updatedInput.prompt.includes('[BATON-CONTRACT]'));
   }
 });
 await test('Claude offset/limit audit reads consume the same explicit slice quota',()=>{
@@ -477,7 +477,7 @@ await test('Claude offset/limit audit reads consume the same explicit slice quot
     tool_name:'Read',tool_input:{file_path:files[10],offset:21,limit:80},lastUserInput:'implement modules'});
   assert.equal(decision(out),'allow');assert.equal(lib.readSession('claude-audit').auditSliceQuota,1);
 });
-const control=path.join(process.env.CODEX_HOME,'plugin-data','pro-flash-orchestrator');
+const control=path.join(process.env.CODEX_HOME,'plugin-data','batonhook');
 fs.mkdirSync(control,{recursive:true});
 fs.writeFileSync(path.join(process.env.CODEX_HOME,'config.toml'),'model_provider = "fixture"\n[model_providers.fixture]\nbase_url = "https://example.invalid/v1"\nwire_api = "responses"\nrequires_openai_auth = false\n');
 function native(event,extra={},env={}) {

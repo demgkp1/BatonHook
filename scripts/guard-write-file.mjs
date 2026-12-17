@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, readBatonEnv } from './env.mjs';
 import {
   ALLOW,
   TIER_ORDER,
@@ -283,15 +284,16 @@ function decide() {
   }
   if (
     mentions(payload, '[ALLOW-WRITE]') ||
+    mentions(payload, '[FORCE-BATON]') ||
     mentions(payload, '[FORCE-PRO]') ||
     mentions(payload, '[FORCE-ARGON]')
   ) {
     return finish();
   }
 
-  const GLUE_MAX_LINES = parseNonNegInt(process.env.PRO_GLUE_MAX_LINES, 15);
-  const GLUE_MAX_FILES = parseNonNegInt(process.env.PRO_GLUE_MAX_FILES, 2);
-  const glueAllowlist = String(process.env.PRO_GLUE_ALLOWLIST || '')
+  const GLUE_MAX_LINES = parseNonNegInt(readBatonEnv('GLUE_MAX_LINES'), 15);
+  const GLUE_MAX_FILES = parseNonNegInt(readBatonEnv('GLUE_MAX_FILES'), 2);
+  const glueAllowlist = String(readBatonEnv('GLUE_ALLOWLIST') || '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
@@ -471,7 +473,7 @@ function main() {
   } catch (error) {
     const errAdapter = adapterFor(getHarness() !== 'antigravity' ? getHarness() : detectHarness());
     output(errAdapter.failClosedOnError && currentMode() === 'enforce'
-      ? { decision: 'deny', reason: `${errAdapter.id} guard failed safely: ` + String(error.message || error).slice(0, 160) }
+      ? { decision: 'deny', reason: `${BRAND_NAME} (${errAdapter.id}) guard failed safely: ` + String(error.message || error).slice(0, 160) }
       : ALLOW);
   }
 }

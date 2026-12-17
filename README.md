@@ -1,364 +1,210 @@
-# Pro-Flash Orchestrator
+<div align="center">
 
-A lifecycle-hook orchestration engine for Google Antigravity, with independently packaged Codex (L2), Claude Code (L2), and Cursor (L1) adapters, plus a generic Skill pack for other agents (L0).
+<img src="assets/logo.svg" alt="BatonHook Logo" width="96" />
 
-Designed for universal software engineering, code review, bug diagnosis, refactoring, and document exploration. It keeps the flagship model (Pro) focused on architectural decisions and benchmark implementations while offloading exploration, peripheral expansion, and tests to a lightweight worker (Flash / Hydrogen) via deterministic physical hooks.
+# BatonHook
+
+*Formerly `pro-flash-orchestrator`*
+
+Physical Hook-enforced **Flagship Architect + Lightweight Worker** orchestration engine for **Antigravity** (primary `L2`), with multi-platform adapters for **Claude Code**, **Codex**, **Cursor**, and generic agents.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v0.9.2-blue.svg)](https://github.com/demgkp1/pro-flash-orchestrator)
-[![Platform](https://img.shields.io/badge/Platform-Antigravity%20%7C%20Codex%20%7C%20Claude%20Code%20%7C%20Cursor-lightgrey.svg)](#multi-platform-support--acceptance-status)
-[![Tests (v0.9.2)](https://img.shields.io/badge/Doctor%20v0.9.2-117%2F117%20Passed-green.svg)](#diagnostics--tests)
+[![Version: v1.0.0](https://img.shields.io/badge/Version-v1.0.0-blue.svg)](https://github.com/demgkp1/BatonHook/releases/tag/v1.0.0)
+[![Platform: Antigravity | Claude Code | Codex | Cursor](https://img.shields.io/badge/Platform-Antigravity%20%7C%20Claude%20Code%20%7C%20Codex%20%7C%20Cursor-lightgrey.svg)](#multi-platform-support)
+[![Doctor v1.0.0: 117/117 Passed](https://img.shields.io/badge/Doctor%20v1.0.0-117%2F117%20Passed-green.svg)](#diagnostics--developer-guide)
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+English | [简体中文](README.zh-CN.md)
 
----
+[Quick Start](#quick-start) · [How It Works](#how-it-works) · [Sidebar Panel](#sidebar-control-panel) · [Multi-Platform](#multi-platform-support) · [Guardrails](#guardrails--policies) · [Release Notes](docs/releases/)
 
-## Core Positioning & Sandwich Collaboration
-
-Relying solely on a flagship model in long-running sessions causes two bottlenecks: **quota depletion** on routine engineering and **context window degradation** from unbounded file dumps. Soft prompt instructions inevitably drift as context grows. Pro-Flash Orchestrator enforces physical checks and parameter rewrites at `SessionStart`, `PreInvocation`, and `PreToolUse`.
-
-### Sandwich Collaboration Workflow (`/flash-dev`)
-
-1. **Explore**: For unknown codebases, ≥3 files, or long docs/code, dispatch `research` to extract structured summaries and exact line ranges.
-2. **Benchmark + Concurrent Fan-out**: Pro implements core schemas, algorithms, or benchmark files (≤2 files), and dispatches `self` subagents in the **same turn** for peripheral modules and unit tests.
-3. **Audit Verification**: Upon receiving the 4-column completion table, Pro checks `git status --porcelain` and inspects 20–60 line slices using the Audit dynamic slice budget.
-
-```text
-[ User Prompt / /flash-dev ]
-            │
-            ▼
-┌────────────────────────────────────────┐
-│        Pro Lead Architect (Flagship)   │
-│  - Core architecture & benchmark (≤2)  │
-│  - Model-driven fan-out (cap ≤10)      │
-└───────────────────┬────────────────────┘
-                    │ invoke_subagent / define_subagent
-                    ▼
-┌────────────────────────────────────────┐
-│     Physical Lifecycle Hook Guards     │
-│  - AGY v1.5.11+ tier alias routing     │
-│  - Injects [FLASH-WORKER] & contract   │
-│  - Read/Write limits & batch mutex     │
-│  - Anti-recursion, anti-polling, breaker│
-└───────────────────┬────────────────────┘
-                    │
-                    ▼
-┌────────────────────────────────────────┐
-│        Worker (Hydrogen / Flash)       │
-│  - Explores or expands disjoint files  │
-│  - Runs targeted local verification    │
-│  - Dual-track: 4-col table or report   │
-└───────────────────┬────────────────────┘
-                    │ Response
-                    ▼
-┌────────────────────────────────────────┐
-│         Pro Audit & Verification       │
-│  - Checks git status & Audit slices    │
-└────────────────────────────────────────┘
-```
+</div>
 
 ---
 
-## What's New in v0.9.2
+## Why BatonHook?
 
-- **Model-Driven Concurrency & Configurable Safety Cap (`<=10` default, up to `16`)**: Decouples single-batch subagent fan-out from static `S`/`M`/`L`/`XL` caps; the lead model sizes parallel dispatches by independent module (avoiding micro-splitting trivial edits) under a default safety cap of `10`, governed by `PRO_MAX_FANOUT` > side-panel setting > `auto (<=10)`.
-- **Side-Panel `#max-fanout` Control & `PRO_MAX_FANOUT` Override**: Adds a segmented sliding `#max-fanout` control (`auto (<=10)` / `5` / `8` / `10` / `12` / `16`) backed by `fanout-settings.json` with full `/api/state`, i18n, and `PRO_MAX_FANOUT` override banner support.
-- **`auto` Tier Batch Auto-Escalation & Dynamic `auditCap`**: `guard-subagent.mjs` now escalates heuristic `auto` tiers by one step when hitting per-turn batch limits, and `tierLimits` scales `auditCap` dynamically (`max(tier_auditCap, fanoutCap * 2)`, `20` under the default cap `10`).
-- **High-Concurrency Hardening & `fanout-settings.json` S1 Protection**: Raises `acquireLock` default wait to `4000ms` and `build.lock` default wait to `20000ms`, scales parent `subagentCommands` evidence queue retention dynamically (`max(20, fanoutCap * 3)`), expands the Cursor hook dedup queue (`TOKEN_MAX_ITEMS = 64`, `TOKEN_TTL_MS = 8000`), and adds `fanout-settings.json` to S1 write-protected state files. See the bilingual [release notes](docs/releases/v0.9.2.md).
+Prompt-only rules drift as sessions grow. BatonHook enforces deterministic boundaries in lifecycle hooks so flagship models stay on architecture while lightweight workers handle scouting, parallel expansion, and local checks.
 
----
-
-## What's New in v0.9.1
-
-- **Sticky AGY Native Orchestrator Detection & Dual Policies (`coexist` / `lite-full`)**: Fixes Planner → Executor / `auto` handoff state loss with session stickiness. Defaults to `coexist` (allowing main-agent writes, native routing, and multi-batch dispatches while keeping `research` read-offload, large-file flood protection, file mutex, thrashing breakers, and concurrent build limits); switchable to legacy `lite-full`.
-- **Friction Relief Trio**: Adds `PreInvocation` `[BUDGET WARN]` / `[BUDGET FULL]` alerts, small non-high-risk glue-diff exemptions (`<=15` lines per existing file, max `2` files per turn), and a single-turn `[DIRECT]` / side-panel `bypass-turn.json` escape hatch (S1 write-protected).
-- **`PostToolUse` Route Self-Healing & Real Command Tracking**: `scripts/post-tool-use.mjs` catches worker model-routing failures and persists `routeFallback` (`inherit`), releases matching `build.lock` entries, tracks real `exitOk` status, and suggests `[ESCALATE]` after `>=2` consecutive failures.
-- **Shell Bypass Governance & Tiered Concurrent Build Control**: `analyzeShellIntent` in `scripts/guard-command.mjs` brings workspace shell reads/writes under quotas, 150-line bounds, and subagent `batchFileClaims` mutex; concurrent batches (`>1`) block full builds and serialize scoped shared-cache builds via `build.lock` (<=12s spin wait).
-- **`[ESCALATE]` Handoff, Side-Panel ROI Ledger & Claude Code `L2` Adapter**: Adds structured 5-field `[ESCALATE]` handoffs & `[SHARED-BRIEF]` guidance, live session / 7-day ROI savings & emergency controls in the side panel, and a complete Claude Code `L2` adapter (`adapters/claude/` + `pro-flash-orchestrator-claude-v0.9.1.zip`, 6/6 offline `doctor.mjs` checks). See the bilingual [release notes](docs/releases/v0.9.1.md).
-
----
-
-## What's New in v0.9.0
-
-- **Multi-Platform Adapter Contract (`HARNESS_ADAPTERS`) & Capability Grading (`L2` / `L1` / `L0`)**: Formalizes cross-platform payload normalization and capability declarations across Antigravity (`L2`), Codex (`L2`), Claude Code (`L2`), Cursor (`L1`), and a platform-neutral generic Skill pack (`skill-pack/`, `L0` soft constraints) for Windsurf, Cline, Roo Code, Gemini CLI, Aider, Copilot, and other `SKILL.md`-compatible agents.
-- **Cursor `L1` Adapter (`adapters/cursor/`)**: Ships a self-contained installer/uninstaller, `doctor.mjs` diagnostics, `report.mjs` telemetry, dual-event deduplication in `scripts/cursor-hook.mjs`, full edit-tool coverage, and `L1` boundary documentation (`docs/cursor-capabilities.md`).
-- **Dynamic Task-Scale Tiers (`S` / `M` / `L` / `XL`)**: Replaces fixed quotas with deterministic scale resolution (`[SCALE=X]` turn marker → `PRO_TASK_TIER` env → panel **Task Scale** setting in `task-tier.json` → heuristic via file count/keywords, or `PRO_TIER_AUTO=0` fallback to `M`), single in-turn auto-escalation for heuristic tiers (preserved across system/audit wakeups), `M`-tier parity with v0.8.1, and `flash-main-relaxed` 2× direct read/write multipliers.
-- **Redesigned Flat Side Panel UI**: Features a top **"Current Effective" (`当前生效`)** status bar, native radio **segmented sliding controls** for both Worker model tier and Task Scale tier, a **floating frosted-glass save bar**, middle-truncated install paths with one-click copy, adaptive dark/light themes, and `中 / EN` bilingual switching. See the bilingual [release notes](docs/releases/v0.9.0.md).
-
----
-
-## What's New in v0.8.1
-
-- **Unified Display Name (`Pro-Flash Orchestrator`) & Zero-Dependency Bilingual Panel**: Standardizes the plugin and side panel display name to `Pro-Flash Orchestrator` and adds a `中 / EN` language switcher with automatic detection (`?lang=` → `localStorage` → `navigator.language`) and persistent preference storage.
-- **Fixed `/api/update` Timeout & Improved Runtime Transparency**: Raises the panel HTTP server `requestTimeout` from 15s to 60s so 30s release downloads are never prematurely aborted; surfaces Auto-route Hydrogen capability detection status, active environment variable override banners, and latest known GitHub Release version links directly in `/api/state` and the UI.
-- **Narrow Sidebar Responsive Polish (`< 400px`)**: Stacks long installation paths into a single column and enables adaptive masthead wrapping for ultra-narrow sidebars. See the bilingual [release notes](docs/releases/v0.8.1.md).
-
----
-
-## What's New in v0.8.0
-
-- **Native Antigravity Settings Panel**: In the Antigravity App, open **Plugins → pro-flash-orchestrator**. In the **Pro-Flash Orchestrator** side panel, choose and save one shared worker tier (**Auto** restores the default). The main model chooses `research` or `self` per task; role-specific environment variables can override the shared tier. Click **获取最新版本 / Check for updates** to update an installed AGY runtime. See the bilingual [release notes](docs/releases/v0.8.0.md).
-
----
-
-## What's New in v0.7.6
-
-- **Removed `flash_lite` Enum to Prevent Downgrade**: Removes `flash_lite` from `INVOCABLE_SUBAGENT_MODELS` (leaving only `inherit`, `flash`, `pro`), preventing accidental downgrades to Gemini 3.5 Flash-Lite.
-- **Restored `Gemini 4 Neon` Default Routing to `"flash"`**: `Gemini 4 Neon`, `Argon`, and `Carbon` main sessions now route subagent dispatches to `"flash"` (`Gemini 4 Hydrogen High`) by default; only `Hydrogen` main sessions default to `"inherit"`.
-- **Unified Templates, `session-start`, `codex-hook` & Env Fallback Chain**: Standardizes `AGENTS.md`, `SKILL.md`, and `plugin.json` prompt templates to `Model="flash"` (noting `inherit` for `Hydrogen` main sessions only), and aligns `session-start`, `codex-hook`, and environment variable fallback resolution (`PRO_RESEARCH_MODEL`/`PRO_SELF_MODEL`/`PRO_WORKER_MODEL`/`PRO_HYDROGEN_ID`). See the bilingual [release notes](docs/releases/v0.7.6.md).
-
----
-
-## What's New in v0.7.5
-
-- **Antigravity 2.35.2 `Gemini 4 Neon` Subagent Routing Fix**: Fixes subagent dispatch failures under Antigravity 2.35.2 where `Gemini 4 Neon` main sessions used the `"flash"` alias; `Gemini 4 Neon` main sessions now route subagent dispatches to `"inherit"` by default.
-- **Preserves All v0.7.4 Capabilities**: Retains the stable Codex Git marketplace release, transactional migration, Option A strictly read-only `research` dual-track contracts, `currentBatchResearchSpawns` & `[MULTI-RESEARCH]` tracking, dynamic `PLUGIN_VERSION`, Codex dual-track sync, thrashing circuit breaker, Audit slice quota, and git-free upgrades (`update.mjs`). See the bilingual [release notes](docs/releases/v0.7.5.md).
-
----
-
-## What's New in v0.7.4
-
-- **Stable Codex Git Marketplace**: After a stable GitHub Release succeeds, its complete Codex package is published to the `codex-marketplace` ref, with archive contents and manifest versions checked against the release tag.
-- **Explicit Local Fallback & Transactional Migration**: Git installation preflights the stable ref; failed migration rolls back the marketplace source, hooks, controls, and plugin state. Use `--local` explicitly for a local deployment.
-- **Bridge Follows the New Git Snapshot**: The compatibility bridge resolves the configured Git deployment instead of continuing to execute the old ZIP snapshot.
-- **Correct Parent/Worker Identity**: `parent_tool_use_id` alone no longer misclassifies a parent session as a worker.
-- **AGY Update Diagnostics**: Background checks record redacted error codes; they do not automatically install or upgrade. Run the installed `update.mjs` explicitly to upgrade.
-- **Acceptance Status**: Native UI upgrades remain unvalidated. See the bilingual [release notes](docs/releases/v0.7.4.md).
-
----
-
-## What's New in v0.7.3
-
-- **Option A Pure Read-Only Dual-Track Contract**: Enforces strict read-only execution without file writes for concurrent `research` dispatches, returning high-density executive matrices while delegating full archival to Pro or write-capable agents.
-- **Dedicated `currentBatchResearchSpawns` & `[MULTI-RESEARCH]` Tracking**: Isolates concurrent research spawn counting via `currentBatchResearchSpawns` alongside explicit `[MULTI-RESEARCH]` tagging so multi-research contract switching never collides with engineering batches.
-- **Cold-Start Regex Completion & Dynamic `PLUGIN_VERSION`**: Completes cold-start pattern matching coverage and resolves `PLUGIN_VERSION` dynamically from plugin metadata instead of hardcoded strings.
-- **Codex Dual-Track Sync & Thrashing Breaker Logging Fix**: Synchronizes the dual-track acceptance contract rules to the Codex adapter and fixes thrashing circuit breaker diagnostic logging.
-- **Preserves All v0.7.2 Capabilities**: Retains the `self`/`research` dual-track contracts, Gemini 4 Neon and native Orchestrator support, AGY v1.5.11+ tier mapping, git-free upgrades (`update.mjs`), Audit slice quota, and batch file mutex.
-
----
-
-## What's New in v0.7.2
-
-- **Dual-Track Acceptance Contracts Architecture**: Cleanly decouples engineering code implementation from cognitive research explorations.
-  - **Engineering Implementation Track (`self`)**: Enforces the 4-column completion table (`| File Absolute Path | Line Range | Core Changes | Self-Test Command & Result |`) and concurrency safety boundaries (file mutex isolation, local unit testing). Inline source code dumps are strictly prohibited (single snippets ≤10 lines); full reports land in the artifacts directory.
-  - **Deep Research Paradigm Track (`research`)**: Formally abolishes the legacy 30-line truncation limit, delivering full structured paradigm reports directly in the message covering key module analysis, line-number factual evidence, risk diagnosis, and top actionable recommendations.
-- **Concurrent Fan-Out Executive Matrix (Context Flood Prevention)**: In multi-agent concurrent research batches within the same turn (or when `[MULTI-RESEARCH]` is explicitly tagged on the first dispatch), dispatches dynamically switch to the Concurrent Research Contract (`【并发调研契约】`). Subagents remain strictly read-only without file writes, returning only a high-density executive summary matrix and index (core conclusions, `file:line` evidence, risk warnings, and top recommendations) to prevent conversation context saturation; full archival, if needed, is aggregated and persisted by Pro or a write-capable agent.
-- **Spec Mirror Synchronization & Test Suite Reinforcement**: Enforces strict byte-level and newline synchronization between root mirror files and canonical definitions (`SKILL.md` <-> `skills/flash-dev/SKILL.md`, `AGENTS.md` <-> `rules/AGENTS.md`); adds `scripts/test-contract-dual-track.mjs` covering dual-track contract injection and concurrency safeguards.
-- **Preserves All v0.7.1 Capabilities**: Full Gemini 4 Neon and native Orchestrator support, AGY v1.5.11+ official tier mapping, git-free one-click upgrades (`update.mjs`), subagent thrashing circuit breaker, dynamic Audit slice quota, and batch file mutex.
-
----
-
-## What's New in v0.7.1
-
-- **Gemini 4 Neon & Native Orchestrator Support**: Full recognition of `Gemini 4 Neon` (`gemini-4-neon-low/medium/high/xhigh`, the default primary model for Pro/Ultra/Enterprise) alongside `Argon` / `Carbon` / `Hydrogen`, plus `Orchestrator (Neon)` and `Orchestrator (Argon)` as native orchestrator entry points (auto-enabling `Lite Guard Mode`).
-- **AGY v1.5.11+ Official Tier Mapping**: `invoke_subagent` uniformly routes via legal tier aliases: `flash` → `Gemini 4 Hydrogen High`, `pro` under `[FORCE-PRO]` → `Gemini 4 Hydrogen XHigh`, and `inherit` in Hydrogen main sessions → inherits Hydrogen.
-- **Git-free One-Click Upgrade & Zero-Blocking Update Check**: `check-update-worker.mjs` asynchronously checks GitHub Releases on `SessionStart` (cached in `.state/update-check.json`, zero startup latency; disable via `PRO_NO_UPDATE_CHECK=1`). Release users can upgrade in-place without Git via `node "<install-dir>/scripts/update.mjs"` while 100% preserving `.state/`.
-- **Subagent Thrashing Circuit Breaker**: `guard-command.mjs` tracks consecutive identical commands per subagent task; hitting `PRO_THRASH_LIMIT` (default `3`, minimum `2`) triggers a physical `deny` and forces escalation back to Pro.
-
----
-
-## Quick Install & Git-free Upgrade
-
-v0.9.2 release assets:
-
-- [pro-flash-orchestrator-antigravity-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-antigravity-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`)
-- [pro-flash-orchestrator-claude-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-claude-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`, standalone Claude Code `L2` adapter)
-- [pro-flash-orchestrator-codex-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-codex-v0.9.2.zip) (rooted at `pro-flash-orchestrator-codex/`, containing `plugins/pro-flash-orchestrator/`)
-- [pro-flash-orchestrator-cursor-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-cursor-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`, standalone Cursor `L1` adapter)
-- [pro-flash-orchestrator-skill-pack-v0.9.2.zip](https://github.com/demgkp1/pro-flash-orchestrator/releases/download/v0.9.2/pro-flash-orchestrator-skill-pack-v0.9.2.zip) (rooted at `pro-flash-orchestrator/`, generic `L0` Skill pack)
-
-### Option 1: Git-free Online / Offline Upgrade (Release Users)
-
-```bash
-# Online upgrade (fetches latest pro-flash-orchestrator-antigravity-v*.zip, preserves .state/)
-node "<install-directory>/scripts/update.mjs"
-
-# Offline upgrade from a local ZIP archive
-node "<install-directory>/scripts/update.mjs" --zip "path/to/pro-flash-orchestrator-antigravity-v0.9.2.zip"
-
-# Preview changes without writing
-node "<install-directory>/scripts/update.mjs" --dry-run
-```
-
-### Option 2: Install from Source Checkout (Antigravity)
-
-```bash
-git clone https://github.com/demgkp1/pro-flash-orchestrator.git ~/Projects/pro-flash-orchestrator
-cd ~/Projects/pro-flash-orchestrator
-node scripts/install.mjs
-```
-
-- Default install target: `~/.gemini/config/plugins/pro-flash-orchestrator` (override with `--target <dir>`, preview with `--dry-run`).
-- Only allowlisted runtime files from `runtime-files.json` are deployed; `.state/` is preserved and Git/test/CI files are excluded.
-
----
-
-## Core Guard Mechanisms & Policies
-
-### Main Session Policies
-
-| Policy | Trigger | Read Quota | Write Quota | Behavior |
-| :--- | :--- | :--- | :--- | :--- |
-| **Standard Main** | Flagship models (`Neon`, `Argon`, `Carbon`) | **3** distinct files | **2** source files | Enforces strict benchmark limits and dispatches workers for ≥3 reads or >2 writes. |
-| **Flash Main Relaxed** | `flash-main-relaxed` (Flash main session) | **6** distinct files | **4** source files | Relaxes count thresholds for lightweight main sessions while keeping slice/flood/contract guards. |
-| **Lite Guard Mode** | `Orchestrator (Neon)` / `Orchestrator (Argon)` or `PRO_NATIVE_ORCHESTRATOR=1` | Count exempt | Count exempt | Exempts main read/write count blocks and count drift nudges; retains oversized file slicing, anti-recursion, anti-polling, dispatch contracts, command guards, and subagent file mutex locks. |
-
-### Task-Scale Tiers (`S` / `M` / `L` / `XL`)
-
-Quotas scale per user turn according to `TIER_TABLE` (`M` matches the standard baseline; `flash-main-relaxed` multiplies `directRead` and `directWrite` by `2`):
-
-| Tier | Direct Read | Direct Write | Benchmark | Concurrent Fan-out | Batches / Turn | Audit Cap (Baseline) |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **S** | **2** | **1** | **1** | `<=10` | **1** | **6** (`>= fanout*2`) |
-| **M** | **3** | **2** | **2** | `<=10` | **1** | **10** (`>= fanout*2`) |
-| **L** | **5** | **3** | **2** | `<=10` | **2** | **14** (`>= fanout*2`) |
-| **XL** | **8** | **4** | **2** | `<=10` | **3** | **20** (`>= fanout*2`) |
-
-- **Single-Batch Fan-out Policy**: Rather than statically capping tiers at `2` or `5`, concurrency defaults to **model-driven per independent module with a safety cap of `10`** (avoiding micro-splitting trivial edits). Configure in the side panel (`fanout-settings.json`, S1 write-protected alongside `mode.json` and `bypass-turn.json`) as `auto (<=10)` or fixed `5` / `8` / `10` / `12` / `16`, or override via `PRO_MAX_FANOUT`.
-- **Dynamic `auditCap`**: Effective `auditCap` is `max(tier_auditCap, fanoutCap * 2)` (e.g., `20` under the default safety cap `10`).
-- **Precedence**: `[SCALE=S|M|L|XL]` in the user's turn prompt → `PRO_TASK_TIER` environment variable → panel `task-tier.json` (`auto` by default) → deterministic heuristic (based on mentioned/changed file count and scope keywords; `PRO_TIER_AUTO=0` pins heuristic resolution to `M`).
-- **Auto-Escalation**: Explicit tiers (`[SCALE=X]`, `PRO_TASK_TIER`, or a non-`auto` panel setting) never auto-escalate; `auto` / heuristic tiers escalate by one step at most once per turn (`S` → `M` → `L` → `XL`) upon hitting a read/write or batch-count cap.
-
-### Physical Guard Matrix
-
-| Guard | Hook | Enforcement & Benefit |
+| Failure Mode | Prompt-Only Soft Rules | BatonHook Physical Hooks |
 | :--- | :--- | :--- |
-| **Role & Card Setup** | `SessionStart` | Injects rules once per main session (skipped for subagents); emits zero-token UI status card via `renderInfo`. |
-| **Worker Model Routing** | `PreToolUse` (`invoke_subagent`) | Applies the effective AGY tier per role (`inherit`, `flash_lite`, `flash`, `pro`). The built-in default is `inherit` for Hydrogen main sessions and `flash` otherwise; `flash_lite` is opt-in only. Native Orchestrator keeps host routing; `pro` still requires authorization from the user's own message (`[FORCE-PRO]`). |
-| **Audit Dynamic Slice Budget** | `PreToolUse` (`read_file`, `view_file`) | Each `self` dispatch grants **+2** slice audit credits (capped at dynamic `auditCap` = `max(tier_auditCap, fanoutCap * 2)`, default **20** under safety cap `10`). Explicit line ranges ≤80 lines consume audit credits first, allowing Pro to verify multiple worker-edited files without hitting the normal read quota; resets on a new user turn. |
-| **Sliced Multi-Read & Flood Guard** | `PreToolUse` (`read_file`, `view_file`) | Unsliced 300–800 line code reads clamp to `[1, 150]`; >800 line code or >400 line docs are denied. Minified files (>40KB, avg line >4KB) are blocked. Dependency/artifact paths are exempt. |
-| **Batch File Mutex Lock** | `PreToolUse` (`write_file`, `edit_file`, `apply_patch`) | Atomically checks and claims normalized targets in the parent's `batchFileClaims`. Same child may retry; cross-child conflicts are denied. New batches or audit IDs release claims. |
-| **Anti-Recursion & Anti-Polling** | `PreToolUse` (`invoke_subagent`, `define_subagent`, `manage_subagents`) | Blocks nested subagent spawning and `manage_subagents(Action="list")` polling (`Action="kill"` allowed); enforces evidence-based child identity. |
-| **Contract Injection** | `PreToolUse` (`invoke_subagent`, `define_subagent`, `send_message`) | Appends `[FLASH-WORKER]` and `[PRO-CONTRACT]` requiring a 4-column table and local test output for `self`, or structured deep research reports / concurrent executive matrices for `research` (strictly read-only without writes). |
-| **Command Guard & Thrashing Breaker** | `PreToolUse` (`run_command`) | Unwraps nested shells and pipelines; blocks unbounded `git log` and >400KB `cat`/`Get-Content` dumps (allows redirections and PowerShell `select` slicing); trips circuit breaker after `PRO_THRASH_LIMIT` (default 3) identical subagent commands. |
-| **Turn Wakeup & Drift Alert** | `PreInvocation` | Injects a transient 1-line wakeup in long sessions (`globalStep >= 8`) and alerts on deduplicated read/write drift (suppressed for Flash main and native Orchestrator). |
-| **Context Savings Telemetry** | `report.mjs` | `node scripts/report.mjs [--days 7]` summarizes startup strategies and estimates tokens saved (4 bytes/token) from denied reads and clamped slices (excluding `shadow` and test entries). |
-
-### Operational Modes & Environment Variables
-
-Set mode in `.state/mode.json` (`{ "mode": "enforce" | "shadow" | "off" }`; `mode.json`, `bypass-turn.json`, and `fanout-settings.json` are S1-protected from agent edits) or via environment variables:
-
-- `PRO_MODE`: `enforce` (default), `shadow` (log only), `off` (bypass).
-- `PRO_TASK_TIER`: Explicitly pin task scale (`S`, `M`, `L`, or `XL`), overriding panel and heuristic tiers (overridden by `[SCALE=X]` in the turn prompt).
-- `PRO_TIER_AUTO=0`: Disable heuristic scale inference and pin non-explicit turns to `M`.
-- `PRO_MAX_FANOUT`: Override single-batch concurrent fan-out cap (`auto` for model-driven `<=10`, or fixed `1`–`16`; overrides panel `fanout-settings.json`).
-- `PRO_NO_UPDATE_CHECK=1`: Disable background GitHub Release update checks.
-- `PRO_THRASH_LIMIT=3`: Consecutive identical subagent commands before circuit breaker trips (min `2`).
-- `PRO_NATIVE_ORCHESTRATOR=1`: Force `Lite Guard Mode`.
-- `CURSOR_HOME`: Override `~/.cursor` for Cursor adapter installation and default state directory (`PRO_STATE_DIR` takes precedence).
-- `PRO_STATE_DIR` / `PRO_LOG_PASS=1`: Override state directory or log passing hook decisions.
+| **Token Burn / Blind Multi-File Reads** | Flagship dumps 300–800+ line files directly into context. | Clamps unsliced reads to `[1, 150]`, blocks minified/oversized dumps, and forces `research` scouting for `>=3` files. |
+| **Parallel Edit Collisions & Full-Build Stampedes** | Subagents overwrite shared files or trigger concurrent full builds. | Atomic `batchFileClaims` mutex rejects cross-worker conflicts; `guard-command` blocks full builds in `>1` batches and serializes scoped builds with `build.lock` (`20s`). |
+| **Model Thrashing & Routing Drift** | Workers loop on failing commands or break when a routed tier is unavailable. | `BATON_THRASH_LIMIT=3` breaker halts repeated commands; `PostToolUse` tracks `exitOk`, suggests `[ESCALATE]`, and auto-heals routing errors via `routeFallback`. |
+| **Friction on Trivial Edits** | Strict quotas block tiny 1–2 file fixes or urgent direct overrides. | Glue diffs (`<=15` lines, `<=2` non-high-risk files) are exempt; `[DIRECT]` unlocks a single-turn escape hatch while keeping flood & S1 protections. |
 
 ---
 
-## Multi-Platform Support & Acceptance Status
+## How It Works
 
-Capability levels (see `docs/v0.9.0-design.md` §3): **L2** = lifecycle hooks
-can intercept/rewrite tool calls (hard guard); **L1** = hooks cover part of
-the surface, the rest is rules; **L0** = rules/skills injection only (soft
-constraints, no interception — never marketed as guarding).
+```mermaid
+flowchart LR
+  A["1. research (Worker) scouts files & line ranges"] --> B["2. Lead writes benchmark (<=2 files) + fans out parallel self workers (cap <=10)"]
+  B --> C["Physical Hooks: Exclusive Locks + Build Lock + Auto-Heal"]
+  C --> D["3. Lead runs Audit sliced spot-checks (<=80 lines) & final verification"]
+```
 
-| Platform | Level | Status | Notes |
+**Example (`/baton`):** Invoke `/baton Refactor auth middleware and add unit tests across 5 modules` *(legacy `/flash-dev` alias remains supported)*. The lead model first dispatches `research` to map target files and line ranges, writes 1–2 benchmark files itself, fans out disjoint `self` workers in the same turn under `batchFileClaims` mutex, and verifies the 4-column completion tables via `<=80`-line Audit slices and one final test command.
+
+### Inline Escape & Control Commands
+
+| Marker (User Prompt) | Scope | Effect |
+| :--- | :--- | :--- |
+| `[DIRECT]` | Current turn only | Bypasses main-agent read/write count quotas; oversized flood clamps and S1 state-file protections remain active. |
+| `[SCALE=S\|M\|L\|XL]` | Current turn only | Highest-priority override pinning task tier quotas (`S`, `M`, `L`, or `XL`) above `BATON_TASK_TIER`, panel settings, and `auto`. |
+| `[FORCE-BATON]` / `[FORCE-PRO]` | Current turn only | Authorizes `Model="pro"` subagent dispatch when present in the user's own message (legacy `[FORCE-ARGON]` accepted; ignored in prompts, env, or panel). |
+
+---
+
+## Quick Start
+
+### Antigravity (`L2`, Primary) — 60-Second Setup
+
+**Option 1 — Release ZIP (First-Time Install, No Git Needed)**
+1. Download [`batonhook-antigravity-v1.0.0.zip`](https://github.com/demgkp1/BatonHook/releases/download/v1.0.0/batonhook-antigravity-v1.0.0.zip) (or browse [GitHub Releases](https://github.com/demgkp1/BatonHook/releases)).
+2. Extract so `plugin.json` lands at `~/.gemini/config/plugins/batonhook/plugin.json` (Windows: `%USERPROFILE%\.gemini\config\plugins\batonhook\plugin.json`).
+3. Restart or reload Antigravity plugins—the SessionStart card and sidebar panel activate automatically.
+
+**Option 2 — Install from Source**
+```bash
+git clone https://github.com/demgkp1/BatonHook.git
+cd BatonHook
+node scripts/install.mjs   # supports --target <dir> and --dry-run
+```
+
+> **Migrating from `v0.9.x` (`pro-flash-orchestrator`)?** Because `v1.0.0` renames the repository, plugin slug, and Release ZIPs, legacy `update.mjs` cannot self-upgrade across the rename. Run `node scripts/install.mjs` (or extract the new ZIP and delete the old `~/.gemini/config/plugins/pro-flash-orchestrator` directory). The installer automatically migrates missing `.state/` files and `plugin_data/pro-flash-orchestrator/*.json` into `batonhook` and removes the legacy plugin folder to prevent duplicate hooks. All `PRO_*` / `ARGON_*` env vars and `/flash-dev` / `[PRO-CONTRACT]` / `[FLASH-WORKER]` markers stay backward-compatible.
+
+- **Upgrade (Git-Free, `v1.0.0+`):** Click **Check for updates** in the sidebar panel, or run `node ~/.gemini/config/plugins/batonhook/scripts/update.mjs` (supports `--zip <file>` offline and `--dry-run`, preserving `.state/`).
+- **Uninstall:** Disable the plugin in Antigravity Plugin Manager and delete `~/.gemini/config/plugins/batonhook` (`scripts/install.mjs` does not provide an Antigravity `--uninstall` flag).
+
+> Using Claude Code, OpenAI Codex CLI, Cursor, or another agent? See [Multi-Platform Support](#multi-platform-support).
+
+---
+
+## Sidebar Control Panel
+
+<div align="center">
+  <img src="assets/panel-preview-en.png" alt="BatonHook Sidebar Control Panel" width="400" />
+</div>
+
+- **Live Effective Status & Segmented Controls:** Real-time **Effective** bar with segmented controls for Worker Model, Task Scale (`S`/`M`/`L`/`XL`/`auto`), Max Fanout (`auto (<=10)` / `5` / `8` / `10` / `12` / `16`), and Native Orchestrator mode (`coexist` / `lite-full`).
+- **7-Day & Session ROI Ledger:** Tracks tokens saved, offloaded dispatches, blocked dumps, and friction rate across the active session and rolling 7-day window.
+- **Emergency Controls:** One-click **Bypass 1 Turn (Pro)** (`bypass-turn.json`) and **Clean Stale Locks** recovery buttons.
+- **Git-Free Updates & Bilingual UI:** Built-in **Check for updates** trigger plus instant `中 / EN` language switching (key `baton.panel.lang`, reading legacy `pfo.panel.lang` as fallback). Preview locally via `node sidecars/panel/main.mjs --preview 4173`.
+
+---
+
+## What's New in v1.0.0
+
+- **Brand Upgrade to BatonHook & 1.96 KB Pure-Vector Logo:** Dropped the model-specific name and replaced the legacy 118 KB embedded-PNG SVG with a crisp hand-crafted geometric `B` vector mark (`assets/logo.svg`), mirrored inline inside the sidebar panel.
+- **Unified `BATON_*` Env Prefix (`scripts/env.mjs`):** Resolves `BATON_* > PRO_* > ARGON_*` (empty values fall through to the next set key), keeping all existing `PRO_*` / `ARGON_*` configs working seamlessly.
+- **Canonical `/baton` Skill & Markers:** Promoted `/baton` (`skills/baton/SKILL.md`) with `/flash-dev` preserved as a compatibility alias. Default injected markers are `[BATON-WORKER]`, `[BATON-CONTRACT]`, `[BATON-PARENT:<id>]`, and `[FORCE-BATON]` while honoring legacy `[FLASH-WORKER]` / `[PRO-CONTRACT]` / `[ARGON-CONTRACT]` / `[PRO-PARENT:<id>]` / `[FORCE-PRO]` / `[FORCE-ARGON]`.
+- **Automatic Legacy Migration Across All 4 Platforms:** Installers for Antigravity, Claude Code, Codex, and Cursor copy-if-missing legacy state/configs and strip old hooks/rule blocks so duplicate hooks never fire.
+- **Model-Driven Concurrency & Hardening (from `v0.9.2`):** Default safety fan-out cap `<=10` (configurable up to `16`), `auto` tier batch auto-escalation, dynamic `auditCap = max(base, fanoutCap * 2)`, `20000ms` `build.lock`, and S1 write protection on `fanout-settings.json`.
+
+Full changelog across all versions: [docs/releases/](docs/releases/) ([v1.0.0](docs/releases/v1.0.0.md) · [v0.9.2](docs/releases/v0.9.2.md) · [v0.9.1](docs/releases/v0.9.1.md)).
+
+---
+
+## Multi-Platform Support
+
+| Platform | Tier | Enforcement Boundary | Quick Install / Guide |
 | :--- | :--- | :--- | :--- |
-| **Google Antigravity** | **L2** | **Primary (Full Support)** | Production-verified lifecycle hooks, AGY `v1.5.11+` tier routing, Audit slice budget, ROI panel, and Git-free `update.mjs`. |
-| **OpenAI Codex CLI** | **L2** | **Staged Native Acceptance** | Independently packaged (`pro-flash-orchestrator-codex-v0.9.2.zip`). Six user-native hooks have been reviewed as trusted and desktop `PreToolUse` observed, but full native guard coverage and end-to-end native worker dispatch remain pending. **Not claimed as fully live-usable.** See [Codex acceptance evidence](docs/codex-acceptance-v0.5.2.md). |
-| **Claude Code** | **L2** | **Full Adapter (`L2`, Offline Verified)** | Independently packaged (`pro-flash-orchestrator-claude-v0.9.2.zip`, [`adapters/claude/`](adapters/claude/)). Includes idempotent `install.mjs` (`~/.claude/settings.json` + `CLAUDE.md`), `PostToolUse` route self-healing, `doctor.mjs` (6/6 offline L2 checks), `report.mjs`, and opt-in `scripts/test-claude-live.mjs`. |
-| **Cursor** | **L1** | **Adapter included** | Independently packaged (`pro-flash-orchestrator-cursor-v0.9.2.zip`). Hooks hard-guard shell commands, tool-call deny, subagent fan-out and oversized reads; the dispatch contract, same-batch file mutex and worker model choice are rules-only (no subagent identity in hook payloads). Probe and grading: [docs/cursor-capabilities.md](docs/cursor-capabilities.md). |
-| **Other agents (Copilot, etc.)** | **L0** | **Generic Skill pack** | Independently packaged (`pro-flash-orchestrator-skill-pack-v0.9.2.zip`, [`skill-pack/`](skill-pack/)) — workflow, tier quotas and contracts as soft constraints only. |
+| **Antigravity** | `L2` | Full 4-stage lifecycle hooks, AGY tier routing, Audit slice budget & sidebar panel | [Quick Start](#quick-start) |
+| **Claude Code** | `L2` | Full hooks via `settings.json` + `CLAUDE.md`, `PostToolUse` self-healing & 6/6 offline `doctor.mjs` | [adapters/claude/README.md](adapters/claude/README.md) |
+| **OpenAI Codex CLI** | `L2` | 6 native hooks, `codex-marketplace` & local installer (`batonhook@batonhook-local`); staged native acceptance | [adapters/codex/README.md](adapters/codex/README.md) |
+| **Cursor** | `L1` | Hard-guards shell, deny, fan-out & oversized reads; contract, file mutex & model choice are rules-only | [adapters/cursor/README.md](adapters/cursor/README.md) |
+| **Generic Skill Pack** | `L0` | Soft workflow, tier quotas & dual-track contracts via `SKILL.md` (Windsurf, Cline, Roo Code, Gemini CLI, Aider, Copilot) | [skill-pack/README.md](skill-pack/README.md) |
 
-### Codex Standalone Setup
+<details>
+<summary>Platform Install, Verify & Uninstall Commands (Claude Code / Codex / Cursor / L0 Skill Pack)</summary>
 
-Once the first stable marketplace publication is available, install or migrate from the source repository root using the stable `codex-marketplace` ref:
-
+**Claude Code (`L2`)** — [batonhook-claude-v1.0.0.zip](https://github.com/demgkp1/BatonHook/releases/download/v1.0.0/batonhook-claude-v1.0.0.zip)
 ```bash
-node scripts/install.mjs --platform codex --git
-```
-
-For an explicit local fallback, extract `pro-flash-orchestrator-codex-v0.9.2.zip`, enter its marketplace root, and run:
-
-```bash
-node install.mjs --local
-node doctor.mjs
-```
-
-From the source repository root, the equivalent local command is `node scripts/install.mjs --platform codex --local`. Git preflight failures preserve the old deployment; there is no silent local fallback. Native UI upgrades remain unvalidated.
-
-Review and trust the six Pro-Flash entries in desktop **Settings > Hooks** or CLI `/hooks`, configure the worker/provider in `CODEX_HOME/plugin-data/pro-flash-orchestrator/config.json`, then verify:
-
-```bash
-node doctor.mjs --verify-worker
-node doctor.mjs
-```
-
-To unregister: `node install.mjs --uninstall` (preserves `CODEX_HOME/plugin-data/pro-flash-orchestrator`).
-
-### Claude Code Setup (L2)
-
-```bash
-node adapters/claude/install.mjs            # merge hooks into ~/.claude/settings.json & CLAUDE.md
-node adapters/claude/install.mjs --dry-run  # preview changes
-node adapters/claude/doctor.mjs             # offline 6-check L2 end-to-end verification (JSON)
+node adapters/claude/install.mjs            # merges hooks & migrates legacy pro-flash-orchestrator blocks
+node adapters/claude/doctor.mjs             # offline 6-check L2 verification
 node adapters/claude/report.mjs             # decision / ROI telemetry
 node adapters/claude/install.mjs --uninstall
 ```
 
-- Preserves all third-party hooks and non-hook keys in `settings.json`; manages only the bounded `<!-- pro-flash-orchestrator:start/end -->` block in `CLAUDE.md` (skip with `--no-claude-md`).
-- Supports `--settings-path <path>`, `--claude-md <path>`, and `--plugin-dir <path>`. See [adapters/claude/README.md](adapters/claude/README.md).
-
-### Cursor Setup (L1)
-
+**OpenAI Codex CLI (`L2`, Staged Acceptance)** — [batonhook-codex-v1.0.0.zip](https://github.com/demgkp1/BatonHook/releases/download/v1.0.0/batonhook-codex-v1.0.0.zip) · [Evidence](docs/codex-acceptance-v0.5.2.md)
 ```bash
-node scripts/install.mjs --platform cursor            # user-level install into ~/.cursor (or $CURSOR_HOME)
-node scripts/install.mjs --platform cursor --dry-run  # preview
-node adapters/cursor/doctor.mjs                       # self-check (JSON)
-node adapters/cursor/report.mjs                       # decision / tier statistics
+node scripts/install.mjs --platform codex --git     # or --local for local checkout
+node doctor.mjs --verify-worker && node doctor.mjs  # run from extracted codex marketplace root
+node install.mjs --uninstall                        # preserves CODEX_HOME/plugin-data/batonhook
+```
+
+**Cursor (`L1`)** — [batonhook-cursor-v1.0.0.zip](https://github.com/demgkp1/BatonHook/releases/download/v1.0.0/batonhook-cursor-v1.0.0.zip) · [Capabilities](docs/cursor-capabilities.md)
+```bash
+node scripts/install.mjs --platform cursor            # installs into ~/.cursor (or $CURSOR_HOME) & cleans legacy .mdc
+node adapters/cursor/doctor.mjs && node adapters/cursor/report.mjs
 node scripts/install.mjs --platform cursor --uninstall
 ```
 
-- Supports `--target <dir>` (default `<CURSOR_HOME>/pro-flash-orchestrator`), `--dry-run`, and `--uninstall` (the standalone entry `node adapters/cursor/install.mjs` accepts the same flags).
-- Installs the runtime into `~/.cursor/pro-flash-orchestrator`, merges hook registrations with quoted `<plugin_dir>` command paths into `~/.cursor/hooks.json` (foreign hooks preserved), and copies the rule and subagent definitions (`flash-research.md`, `flash-worker.md`) into `~/.cursor/rules/` and `~/.cursor/agents/`.
-- State lives in `~/.cursor/plugin-data/pro-flash-orchestrator` (override with `PRO_STATE_DIR`, `PLUGIN_DATA`, or `CURSOR_HOME`).
-- `--uninstall` strips Pro-Flash entries from `hooks.json` (preserving foreign hooks), deletes the installed rule/agent files, and removes the install directory while preserving `plugin-data/pro-flash-orchestrator`.
-- See [adapters/cursor/README.md](adapters/cursor/README.md) for exactly what is hard-guarded vs rules-only.
+**Generic Skill Pack (`L0`)** — [batonhook-skill-pack-v1.0.0.zip](https://github.com/demgkp1/BatonHook/releases/download/v1.0.0/batonhook-skill-pack-v1.0.0.zip) · Copy `skill-pack/` into your agent's `SKILL.md` directory (soft constraints only).
+
+</details>
 
 ---
 
-## Diagnostics & Tests
+## Guardrails & Policies
 
-v0.7.6 local release gates passed: Doctor **117/117**, regressions **40/40**, v060 **48/48**, capabilities **45/45**, install **8/8**, Codex **45/45**, update **6/6**, check-update-worker **9/9**, dual-track **8/8**, and marketplace **21/21**. Concurrency passed; its total count was not reported.
+### Main Session & Native Orchestrator Coexistence
 
-### Health Check & Telemetry
+- **Standard Main (`Neon`, `Argon`, `Carbon`):** Enforces tier read/write quotas and routes workers to `flash` by default.
+- **Hydrogen Main (`Hydrogen`):** Routes workers to `inherit` to stay on Gemini 4 Hydrogen.
+- **Flash Main Relaxed (`Flash` / `3.8 Flash`):** Multiplies direct read and write quotas by `2×` (`6` reads / `4` writes at `M`) while keeping slice, flood, and contract guards.
+- **Native Orchestrator (`Orchestrator (Neon)` / `Orchestrator (Argon)` or `BATON_NATIVE_ORCHESTRATOR=1`):** Sticky session policy switchable via panel or `BATON_ORCHESTRATOR_MODE`:
+  - `coexist` (default): Allows main-agent writes, native routing, and multi-batch dispatches while keeping `research` read offload, large-file slicing, file mutex, thrashing breakers, and concurrent build locks.
+  - `lite-full`: Also exempts main-agent read quotas and count-drift nudges.
+- **Routing Safety:** Automatic routing only selects `flash` or `inherit`; `flash_lite` is strictly opt-in via explicit configuration.
 
-```bash
-node scripts/doctor.mjs          # Host capability snapshot (strategy, hasHydrogen, source), mutex & report checks
-node scripts/report.mjs          # Production decision telemetry & context savings ROI (last 7 days)
-```
+### Dynamic Task Tiers (`S` / `M` / `L` / `XL`)
 
-### Offline Test Suites (No Provider API Calls)
+| Tier | Direct Read | Direct Write | Benchmark | Concurrent Fan-out | Batches / Turn | Audit Cap (`max(base, fanout*2)`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **S** | `2` (`4` relaxed) | `1` (`2` relaxed) | `1` | `<=10` (`1`–`16`) | `1` | `6` base (`20` default) |
+| **M** | `3` (`6` relaxed) | `2` (`4` relaxed) | `2` | `<=10` (`1`–`16`) | `1` | `10` base (`20` default) |
+| **L** | `5` (`10` relaxed) | `3` (`6` relaxed) | `2` | `<=10` (`1`–`16`) | `2` | `14` base (`20` default) |
+| **XL** | `8` (`16` relaxed) | `4` (`8` relaxed) | `2` | `<=10` (`1`–`16`) | `3` | `20` base (`20` default) |
 
-```bash
-node scripts/test-concurrency.mjs   # Multi-process atomic lock & guard integration stress test
-node scripts/test-regressions.mjs   # Identity isolation, patch targets, quotas, command guards & routing
-node scripts/test-v060.mjs          # v0.6.x policy, Audit slice budget & Lite Guard Mode tests
-node scripts/test-capabilities.mjs  # AGY capability probe & v1.5.11+ tier mapping tests
-node scripts/test-install.mjs       # Runtime allowlist boundary & .state/ preservation tests
-node scripts/test-codex.mjs         # Offline Codex protocol & package allowlist tests
-node scripts/test-update.mjs        # Background update checker & in-place updater tests
-node scripts/test-check-update-worker.mjs  # Offline update worker diagnostics tests
-node scripts/test-contract-dual-track.mjs  # Dual-track acceptance contracts & [MULTI-RESEARCH] tests
-node scripts/test-codex-marketplace.mjs    # Codex marketplace install, migration & rollback tests
-node scripts/test-adapter-consistency.mjs  # Cross-platform adapter normalization & capability tests
-node scripts/test-cursor.mjs               # Cursor L1 install, doctor & hook guard smoke tests
-node scripts/test-claude.mjs               # Claude Code L2 install, doctor & PostToolUse tests
-node scripts/test-orchestrator-coexist.mjs # Sticky Orchestrator & coexist/lite-full policy tests
-node scripts/test-friction-relief.mjs      # Budget warnings, glue-diff exemption & [DIRECT] bypass tests
-node scripts/test-shell-and-build.mjs      # Shell read/write bypass & concurrent build lock tests
-node scripts/test-post-tool-and-escalate.mjs # PostToolUse routeFallback, exitOk & [ESCALATE] tests
-node scripts/test-tiers.mjs                # S/M/L/XL task-scale resolution & escalation tests
-node scripts/test-skill-pack.mjs           # Generic Skill pack parity & L0 honesty tests
-node --test scripts/test-panel-settings.mjs scripts/test-panel-api.mjs scripts/test-panel-ui.mjs  # Side panel settings, API & UI tests
-```
+> Precedence: `[SCALE=X]` > `BATON_TASK_TIER` > panel setting > heuristic `auto` (steps up once per turn when hitting read/write/batch caps).
 
-### Packaging Runtime Archives
+### 4-Stage Physical Hook Lifecycle
+
+| Stage | Script(s) | Core Responsibility |
+| :--- | :--- | :--- |
+| **SessionStart** | `session-start.mjs` | Injects standing rules, renders the zero-token status card, probes `agy models` into `capabilities.json` (12h PPID / 1h cross-terminal), and triggers async GitHub release checks. |
+| **PreInvocation** | `pre-invocation.mjs` | Resolves task tier, injects long-session wakeups, emits `[BUDGET FULL]` alerts before hard caps, consumes `[DIRECT]` / `bypass-turn.json`, and checks context/escalation nudges. |
+| **PreToolUse** | `guard-subagent`, `guard-read-file`, `guard-write-file`, `guard-command` | Enforces anti-recursion, anti-polling, model routing, dual-track contracts, `[1, 150]` slicing, `<=80`-line Audit credits, glue-diff exemptions (`<=15` lines, `<=2` files), `batchFileClaims` mutex, S1 protection (`mode.json`, `bypass-turn.json`, `fanout-settings.json`), `analyzeShellIntent`, `20000ms` `build.lock`, and `BATON_THRASH_LIMIT=3`. |
+| **PostToolUse** | `post-tool-use.mjs` | Writes `routeFallback` (`inherit`) on worker model-routing failures, releases matching `build.lock` entries, logs real `exitOk`, and triggers `[ESCALATE]` guidance after `>=2` consecutive failures. |
+
+---
+
+## Diagnostics & Developer Guide
+
+<details>
+<summary>Environment Variables Reference (BATON_* primary; PRO_* / ARGON_* backward-compatible)</summary>
+
+**Common (10):** `BATON_MODE` (`enforce` | `shadow` | `off`), `BATON_TASK_TIER` (`S` | `M` | `L` | `XL`), `BATON_TIER_AUTO` (`0` pins heuristic to `M`), `BATON_MAX_FANOUT` (`auto` or `1`–`16`), `BATON_ORCHESTRATOR_MODE` (`coexist` | `lite-full`), `BATON_NATIVE_ORCHESTRATOR` (`1` forces native coexistence), `BATON_WORKER_MODEL` (shared worker tier/model), `BATON_RESEARCH_MODEL` (override for `research`), `BATON_SELF_MODEL` (override for `self`), `BATON_NO_UPDATE_CHECK` (`1` disables background GitHub release checks).
+
+**Advanced (14):** `BATON_HYDROGEN_ID` (explicit Hydrogen tier), `BATON_THRASH_LIMIT` (default `3`, min `2`), `BATON_GLUE_MAX_LINES` (default `15`), `BATON_GLUE_MAX_FILES` (default `2`), `BATON_GLUE_ALLOWLIST` (extra glue-safe paths), `BATON_BUILD_LOCK_WAIT_MS` (default `20000`), `BATON_LOCK_TIMEOUT_MS` (default `4000`), `BATON_STATE_DIR` (override `.state/` directory), `BATON_LOG_PASS` (`1` logs passing decisions), `BATON_HARNESS` (force adapter harness), `BATON_UPDATE_API_URL` (custom release metadata URL), `BATON_CODEX_MARKETPLACE_SOURCE` (`git` | `local`), `CURSOR_HOME` (Cursor adapter base dir), `CODEX_HOME` (Codex adapter base dir; `PLUGIN_DATA` and `CLAUDE_HOME` also override plugin/host dirs).
+
+</details>
+
+<details>
+<summary>Troubleshooting & FAQ</summary>
+
+- **Need a one-turn quota bypass?** Include `[DIRECT]` in your prompt or click **Bypass 1 Turn (Pro)** in the sidebar panel (`bypass-turn.json`).
+- **Want to pause or observe hooks without blocking?** Set `BATON_MODE=shadow` (log-only) or `BATON_MODE=off` (bypass), or manually edit `.state/mode.json` (`{ "mode": "shadow" }` or `"off"`).
+- **Stale file or build locks after a crash?** Click **Clean Stale Locks** in the sidebar panel or delete stale lock files in `.state/`.
+- **Hitting batch/read ceilings on huge tasks?** Prefix your message with `[SCALE=XL]` or raise Max Fanout / `BATON_MAX_FANOUT` (up to `16`).
+
+</details>
+
+<details>
+<summary>Automated Tests & Packaging (v1.0.0)</summary>
+
+Run `node scripts/doctor.mjs` (**117/117** checks passed) and `node scripts/report.mjs [--days 7]` for live diagnostics and ROI telemetry. GitHub Actions (`.github/workflows/release.yml`) runs **21 public test gates** covering **22 scripts** (`doctor.mjs`, 19 standalone `test-*.mjs` suites, plus `node --test scripts/test-panel-settings.mjs scripts/test-panel-api.mjs`), alongside optional Playwright UI verification (`node --test scripts/test-panel-ui.mjs`).
 
 ```bash
 node scripts/package.mjs --runtime --platform antigravity --worktree
@@ -367,53 +213,43 @@ node scripts/package.mjs --runtime --platform codex --worktree
 node scripts/package.mjs --runtime --platform cursor --worktree
 ```
 
----
+</details>
 
-## Known Limitations
-
-- **Dynamic Shell & Opaque Scripts (S5)**: Common shell read/write commands (`cat`, `head`, `tail`, `sed`, `awk`, `nl`, `bat`, `Get-Content`, `>`, `>>`, `sed -i`, `perl -i`, `tee`, `Set-Content`, `Out-File`) are counted toward quotas and `batchFileClaims`, while arbitrary dynamically evaluated scripts (`node -e`, `python -c`, `$VAR` targets) remain outside lexical shell-intent analysis.
-- **Codex & Claude Code**: Codex hosted tools, hook timeouts, and already-approved interactive shells may fall outside native hook coverage; Claude Code is verified via offline L2 tests (`adapters/claude/doctor.mjs`), while live account execution is opt-in via `scripts/test-claude-live.mjs --run`.
-
----
-
-## Directory Structure
+<details>
+<summary>Project Directory Structure</summary>
 
 ```text
-pro-flash-orchestrator/
-├── adapters/
-│   ├── claude/                    # Claude Code L2 adapter, installer, doctor, report & README
-│   ├── codex/                     # Standalone Codex marketplace entry points, hooks & skills
-│   └── cursor/                    # Cursor L1 adapter, installer, rules, subagents, doctor & report
-├── assets/logo.svg                # Plugin icon
-├── docs/                          # INSTALL template, design specs, audits & acceptance evidence
-├── hooks/                         # Claude Code, Codex CLI & Cursor hook configurations
-├── hooks.json                     # Antigravity lifecycle hook routing
-├── plugin.json                    # Antigravity plugin manifest (v0.9.2)
-├── rules/AGENTS.md                # Persistent architect & worker rules (mirrored at root AGENTS.md)
-├── runtime-files.json             # Runtime distribution allowlist
-├── sidecars/panel/                # Antigravity bilingual settings & update side panel
-├── skill-pack/                    # Platform-neutral L0 Agent Skills package
-├── skills/flash-dev/SKILL.md      # /flash-dev workflow skill (mirrored at root SKILL.md)
+BatonHook/
+├── adapters/                  # claude (L2), codex (L2), cursor (L1) installers, doctors & reports
+├── assets/                    # pure-vector logo.svg (1.96 KB) and sidebar panel previews
+├── docs/                      # release notes (docs/releases/), design specs & acceptance evidence
+├── hooks/                     # Claude Code, Codex CLI & Cursor hook configurations
+├── hooks.json                 # Antigravity 4-stage lifecycle hook routing
+├── plugin.json                # Antigravity plugin manifest (batonhook v1.0.0)
+├── rules/AGENTS.md            # Canonical architect & worker rules (mirrored at root AGENTS.md)
+├── runtime-files.json         # Runtime distribution allowlist
+├── sidecars/panel/            # Antigravity bilingual settings, ROI ledger & update side panel
+├── skill-pack/                # Platform-neutral L0 Agent Skills package
+├── skills/baton/SKILL.md      # Canonical /baton skill (mirrored at SKILL.md; /flash-dev alias kept)
 └── scripts/
-    ├── lib.mjs                    # Shared utilities, state locks, adapters, tiers & mode resolution
-    ├── session-start.mjs          # Startup role injection, UI card & update check trigger
-    ├── pre-invocation.mjs         # Turn-boundary wakeup & deduplicated drift detector
-    ├── guard-subagent.mjs         # Recursion, polling, tier routing & contract injection
-    ├── guard-read-file.mjs        # Smart slicing, Audit slice budget & multi-read guard
-    ├── guard-write-file.mjs       # Benchmark write limits & batchFileClaims mutex
-    ├── guard-command.mjs          # Shell unwrapping, bypass governance, build lock & thrashing breaker
-    ├── post-tool-use.mjs          # Runtime routeFallback self-healing, build.lock release & exitOk tracking
-    ├── check-update-worker.mjs    # Non-blocking background GitHub Release checker
-    ├── update.mjs                 # Git-free in-place updater preserving .state/
-    ├── install.mjs                # Antigravity, Codex & Cursor installer
-    ├── package.mjs                # Multi-platform release packager
-    ├── doctor.mjs                 # Diagnostics & live capability snapshot
-    ├── report.mjs                 # Decision telemetry & context savings estimator
-    ├── codex-*.mjs                # Native Codex hook, runtime, setup & maintenance bridge
-    ├── cursor-hook.mjs            # Native Cursor hook entry point (L1)
-    └── test-*.mjs                 # Offline verification & regression suites
+    ├── env.mjs                # Brand constants & BATON_* > PRO_* > ARGON_* env helper
+    ├── lib.mjs                # Shared utilities, locks, adapters, tiers & mode resolution
+    ├── session-start.mjs      # Startup capability probe, rule injection & update check
+    ├── pre-invocation.mjs     # Turn wakeup, drift detector & [BUDGET FULL] alerts
+    ├── guard-{subagent,read-file,write-file,command}.mjs
+    ├── post-tool-use.mjs      # routeFallback self-healing, build.lock release & exitOk tracking
+    ├── update.mjs / install.mjs / package.mjs / doctor.mjs / report.mjs
+    ├── codex-*.mjs / cursor-hook.mjs / check-update-worker.mjs
+    └── test-*.mjs             # 20+ offline verification & regression suites
 ```
 
-## License
+</details>
 
-[MIT License](LICENSE)
+---
+
+## Known Limitations & License
+
+- **Dynamic Shell & Opaque Scripts (`S5`):** Lexical intent analysis (`analyzeShellIntent`) covers standard shell reads/writes (`cat`, `head`, `tail`, `sed`, `awk`, `nl`, `bat`, `Get-Content`, `>`, `>>`, `sed -i`, `perl -i`, `tee`, `Set-Content`, `Out-File`), whereas opaque dynamic scripts (`node -e`, `python -c`, `$VAR` targets) fall outside static shell parsing.
+- **Codex & Claude Code Boundaries:** Codex hosted tools, hook timeouts, and pre-approved interactive shells may bypass native hooks; Claude Code `L2` is verified offline via `adapters/claude/doctor.mjs`, while live account testing is opt-in (`scripts/test-claude-live.mjs --run`).
+
+Released under the [MIT License](LICENSE).

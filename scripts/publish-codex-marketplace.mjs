@@ -10,10 +10,17 @@ import {verifyZipLayout} from './package.mjs';
 import {codexMarketplaceFiles} from './codex-maintenance.mjs';
 import {ROOT_DIR,validateRuntimePath} from './runtime-files.mjs';
 import {redact} from './codex-runtime.mjs';
+import {
+  PLUGIN_SLUG,
+  LEGACY_PLUGIN_SLUG,
+  CODEX_MARKETPLACE_NAME,
+  LEGACY_CODEX_MARKETPLACE_NAME,
+} from './env.mjs';
 
-const MARKETPLACE='pro-flash-local';
-const PLUGIN='plugins/pro-flash-orchestrator/';
-const ZIP_ROOT='pro-flash-orchestrator-codex/';
+const MARKETPLACE=CODEX_MARKETPLACE_NAME;
+const PLUGIN=`plugins/${PLUGIN_SLUG}/`;
+const LEGACY_PLUGIN=`plugins/${LEGACY_PLUGIN_SLUG}/`;
+const ZIP_ROOT=`${PLUGIN_SLUG}-codex/`;
 export const PUBLISH_BRANCH='codex-marketplace';
 
 export function stableVersion(value) {
@@ -43,18 +50,20 @@ export function validateMarketplaceFiles(files,tag) {
     byPath.set(name,Buffer.from(entry.content));
   }
   const required=['.agents/plugins/marketplace.json',PLUGIN+'plugin.json',PLUGIN+'.codex-plugin/plugin.json',
-    PLUGIN+'hooks/hooks.json',PLUGIN+'scripts/lib.mjs',PLUGIN+'scripts/codex-hook.mjs',
-    PLUGIN+'skills/flash-dev/SKILL.md',PLUGIN+'skills/pfo-setup/SKILL.md','install.mjs','doctor.mjs','report.mjs','README.md'];
+    PLUGIN+'hooks/hooks.json',PLUGIN+'scripts/env.mjs',PLUGIN+'scripts/lib.mjs',PLUGIN+'scripts/codex-hook.mjs',
+    PLUGIN+'scripts/codex-runtime.mjs',PLUGIN+'scripts/codex-app-server.mjs',PLUGIN+'scripts/codex-setup.mjs',
+    PLUGIN+'skills/baton/SKILL.md',PLUGIN+'skills/flash-dev/SKILL.md',PLUGIN+'skills/baton-setup/SKILL.md',
+    'install.mjs','doctor.mjs','report.mjs','README.md'];
   for(const name of required)if(!byPath.has(name))throw new Error('Missing Codex publication file: '+name);
   if(byPath.has(PLUGIN+'scripts/update.mjs')||byPath.has(PLUGIN+'scripts/check-update-worker.mjs'))
     throw new Error('Codex publication must not carry Antigravity update tools');
   const json=name=>JSON.parse(byPath.get(name).toString('utf8'));
-  const marketplace=json('.agents/plugins/marketplace.json'),entry=marketplace.plugins?.find(p=>p.name==='pro-flash-orchestrator');
-  if(marketplace.name!==MARKETPLACE||entry?.source?.source!=='local'||entry.source.path!=='./plugins/pro-flash-orchestrator')
+  const marketplace=json('.agents/plugins/marketplace.json'),entry=marketplace.plugins?.find(p=>p.name===PLUGIN_SLUG);
+  if(marketplace.name!==MARKETPLACE||entry?.source?.source!=='local'||entry.source.path!==`./plugins/${PLUGIN_SLUG}`)
     throw new Error('Publication must preserve marketplace identity and the complete relative plugin source');
   for(const name of [PLUGIN+'plugin.json',PLUGIN+'.codex-plugin/plugin.json']){
     const manifest=json(name);
-    if(manifest.name!=='pro-flash-orchestrator'||manifest.version!==version)throw new Error('Release tag and plugin manifest version differ: '+name);
+    if(manifest.name!==PLUGIN_SLUG||manifest.version!==version)throw new Error('Release tag and plugin manifest version differ: '+name);
   }
   if(json(PLUGIN+'.codex-plugin/plugin.json').hooks!=='./hooks/hooks.json')throw new Error('Invalid native hook layout');
   return [...byPath].map(([to,content])=>({to,content}));
@@ -86,24 +95,33 @@ export function publishCodexMarketplace({tag,release,archive,files,repository=RO
   let base=null,temporaryRef=null,temporary=null;
   try {
     if(listing){
-      temporaryRef='refs/pfo-codex-marketplace/'+crypto.randomBytes(12).toString('hex');
+      temporaryRef=`refs/${PLUGIN_SLUG}-codex-marketplace/`+crypto.randomBytes(12).toString('hex');
       run(['fetch','--no-tags','--no-write-fetch-head',remote,'refs/heads/'+branch+':'+temporaryRef]);
       base=String(run(['rev-parse',temporaryRef])).trim();
-      const current=JSON.parse(run(['show',base+':'+PLUGIN+'.codex-plugin/plugin.json']));
+      let current=null;
+      try {
+        current=JSON.parse(run(['show',base+':'+PLUGIN+'.codex-plugin/plugin.json']));
+      } catch {
+        // Allow smooth v1.0.0 migration from legacy pro-flash-orchestrator layout on codex-marketplace.
+        current=JSON.parse(run(['show',base+':'+LEGACY_PLUGIN+'.codex-plugin/plugin.json']));
+      }
       const market=JSON.parse(run(['show',base+':.agents/plugins/marketplace.json']));
-      if(current.name!=='pro-flash-orchestrator'||market.name!==MARKETPLACE)throw new Error('Refusing to replace an unrelated publication branch');
+      if(![PLUGIN_SLUG,LEGACY_PLUGIN_SLUG].includes(current?.name)||
+         ![MARKETPLACE,LEGACY_CODEX_MARKETPLACE_NAME].includes(market?.name))
+        throw new Error('Refusing to replace an unrelated publication branch');
       const comparison=compareVersions(eligibility.version,current.version);
       if(comparison<=0)return {published:false,reason:comparison===0?'already-published':'newer-version-exists',version:eligibility.version,currentVersion:current.version};
     }
     if(!push)return {published:false,prepared:true,firstPublish:!base,version:eligibility.version,files:payload.length,branch};
     const sourceCommit=String(run(['rev-parse',tag+'^{commit}'])).trim();
-    temporary=fs.mkdtempSync(path.join(os.tmpdir(),'pfo-codex-publish-'));
+    temporary=fs.mkdtempSync(path.join(os.tmpdir(),`${PLUGIN_SLUG}-codex-publish-`));
     const env={GIT_INDEX_FILE:path.join(temporary,'index'),GIT_AUTHOR_NAME:'github-actions[bot]',
       GIT_AUTHOR_EMAIL:'41898282+github-actions[bot]@users.noreply.github.com',
       GIT_COMMITTER_NAME:'github-actions[bot]',GIT_COMMITTER_EMAIL:'41898282+github-actions[bot]@users.noreply.github.com'};
+    // Starting from an empty index ensures legacy plugins/pro-flash-orchestrator/ and .pfo-release.json are pruned.
     run(['read-tree','--empty'],{env});
     const metadata={tag,version:eligibility.version,sourceCommit};
-    for(const entry of [...payload,{to:'.pfo-release.json',content:Buffer.from(JSON.stringify(metadata,null,2)+'\n')}]){
+    for(const entry of [...payload,{to:'.batonhook-release.json',content:Buffer.from(JSON.stringify(metadata,null,2)+'\n')}]){
       const blob=String(run(['hash-object','-w','--stdin'],{input:entry.content})).trim();
       run(['update-index','--add','--cacheinfo','100644',blob,entry.to],{env});
     }
@@ -115,7 +133,7 @@ export function publishCodexMarketplace({tag,release,archive,files,repository=RO
   } finally {
     if(temporaryRef)run(['update-ref','-d',temporaryRef]);
     if(temporary){
-      if(path.dirname(temporary)!==path.resolve(os.tmpdir())||!path.basename(temporary).startsWith('pfo-codex-publish-'))throw new Error('Invalid publication cleanup path');
+      if(path.dirname(temporary)!==path.resolve(os.tmpdir())||!path.basename(temporary).startsWith(`${PLUGIN_SLUG}-codex-publish-`))throw new Error('Invalid publication cleanup path');
       fs.rmSync(temporary,{recursive:true,force:true});
     }
   }

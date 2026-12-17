@@ -7,22 +7,26 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {runtimeEntries,readProjectFile,ROOT_DIR} from './runtime-files.mjs';
 import {inspectNative} from './codex-app-server.mjs';
-import {registerMarketplace,unregisterMarketplace,diagnose,verifyWorker as standaloneVerify,MARKETPLACE_URL,MARKETPLACE_REF} from './codex-setup.mjs';
+import {registerMarketplace,unregisterMarketplace,diagnose,verifyWorker as standaloneVerify,migrateLegacyControlDir,MARKETPLACE_URL,MARKETPLACE_REF} from './codex-setup.mjs';
 import {codexHome,dataDir,readJson,writeJson,workerConfig,providerIdentity,verificationStatus,nativeManifest,marketplace,redact} from './codex-runtime.mjs';
-export const CONTROL_DIR=path.join(codexHome(),'plugin-data','pro-flash-orchestrator');
-export const MARKETPLACE_DIR=path.join(codexHome(),'local-marketplaces','pro-flash-orchestrator');
+import {BRAND_NAME,PLUGIN_SLUG,LEGACY_PLUGIN_SLUG,readBatonEnv} from './env.mjs';
+export const CONTROL_DIR=path.join(codexHome(),'plugin-data',PLUGIN_SLUG);
+export const MARKETPLACE_DIR=path.join(codexHome(),'local-marketplaces',PLUGIN_SLUG);
+const MARKER_FILE='.batonhook-marketplace.json';
+const LEGACY_MARKER_FILE='.pfo-marketplace.json';
 export function codexRuntimeFiles(source={worktree:true}) {
   // Start at the Codex boundary, not AGY's. The native hooks below replace the legacy template.
   const base=runtimeEntries({...source,platform:'codex'}).filter(e=>!['plugin.json','hooks.json','rules/AGENTS.md',
-    'skills/flash-dev/SKILL.md','README.md','scripts/session-start.mjs','hooks/codex-hooks.json'].includes(e.to));
+    'README.md','scripts/session-start.mjs','hooks/codex-hooks.json'].includes(e.to) && !e.to.startsWith('skills/'));
   const files=base.map(e=>({to:e.to,content:readProjectFile(e.from,source)}));
   for(const name of ['codex-hook.mjs','codex-runtime.mjs','codex-app-server.mjs','codex-setup.mjs']) files.push({to:'scripts/'+name,content:readProjectFile('scripts/'+name,source)});
   for(const [from,to] of [['adapters/codex/hooks.json','hooks/hooks.json'],
+    ['adapters/codex/baton/SKILL.md','skills/baton/SKILL.md'],
     ['adapters/codex/flash-dev/SKILL.md','skills/flash-dev/SKILL.md'],
-    ['adapters/codex/pfo-setup/SKILL.md','skills/pfo-setup/SKILL.md']]) files.push({to,content:readProjectFile(from,source)});
+    ['adapters/codex/baton-setup/SKILL.md','skills/baton-setup/SKILL.md']]) files.push({to,content:readProjectFile(from,source)});
   files.push({to:'plugin.json',content:Buffer.from(JSON.stringify(nativeManifest(JSON.parse(readProjectFile('plugin.json',source))),null,2)+'\n')});
   const original=JSON.parse(readProjectFile('plugin.json',source));
-  files.push({to:'.codex-plugin/plugin.json',content:Buffer.from(JSON.stringify({name:original.name,version:original.version,description:'Native Codex orchestration guards',skills:'./skills/',hooks:'./hooks/hooks.json',onboardingSkill:'./skills/pfo-setup/SKILL.md',interface:{displayName:'Pro-Flash Orchestrator for Codex',shortDescription:'Verified workers and native guards'}},null,2)+'\n')});
+  files.push({to:'.codex-plugin/plugin.json',content:Buffer.from(JSON.stringify({name:original.name,version:original.version,description:'Native Codex orchestration guards',skills:'./skills/',hooks:'./hooks/hooks.json',onboardingSkill:'./skills/baton-setup/SKILL.md',interface:{displayName:`${BRAND_NAME} for Codex`,shortDescription:'Verified workers and native guards'}},null,2)+'\n')});
   return files;
 }
 export function codexMarketplaceFiles(source={worktree:true}) {
@@ -31,36 +35,37 @@ export function codexMarketplaceFiles(source={worktree:true}) {
     {to:'install.mjs',content:readProjectFile('adapters/codex/install.mjs',source)},
     {to:'doctor.mjs',content:readProjectFile('adapters/codex/doctor.mjs',source)},
     {to:'report.mjs',content:readProjectFile('adapters/codex/report.mjs',source)},
-    ...codexRuntimeFiles(source).map(e=>({...e,to:'plugins/pro-flash-orchestrator/'+e.to}))];
+    ...codexRuntimeFiles(source).map(e=>({...e,to:`plugins/${PLUGIN_SLUG}/`+e.to}))];
 }
 function command(args,{timeout=60000,cwd=ROOT_DIR}={}) {
-  const r=spawnSync(process.env.PFO_CODEX_BIN || 'codex',args,{cwd,encoding:'utf8',timeout,windowsHide:true,maxBuffer:16*1024*1024});
+  const bin=readBatonEnv('CODEX_BIN',{legacy:['PFO_CODEX_BIN']}) || 'codex';
+  const r=spawnSync(bin,args,{cwd,encoding:'utf8',timeout,windowsHide:true,maxBuffer:16*1024*1024});
   if(r.error || r.status !== 0) throw new Error(redact(r.error?.message || r.stderr || r.stdout || 'Codex command failed').slice(0,1800));
   return r.stdout;
 }
 function validateTarget(target) {
   const dir=path.resolve(target);const rel=path.relative(ROOT_DIR,dir);
   if(!rel || (!rel.startsWith('..')&&!path.isAbsolute(rel))) throw new Error('Codex install must be outside the maintenance checkout');
-  if(path.basename(dir).toLowerCase()!=='pro-flash-orchestrator') throw new Error('Codex marketplace directory must be named pro-flash-orchestrator');
+  if(![PLUGIN_SLUG,LEGACY_PLUGIN_SLUG].includes(path.basename(dir).toLowerCase())) throw new Error(`Codex marketplace directory must be named ${PLUGIN_SLUG}`);
   let p=dir;for(;;){if(fs.existsSync(p)&&fs.lstatSync(p).isSymbolicLink())throw new Error('Refusing deployment through symbolic links');const next=path.dirname(p);if(next===p)break;p=next;}
   if(fs.existsSync(path.join(dir,'.git')))throw new Error('Refusing to overwrite a Git checkout');
-  const marker=path.join(dir,'.pfo-marketplace.json');
-  if(fs.existsSync(dir)&&fs.readdirSync(dir).length&&!fs.existsSync(marker))throw new Error('Target is not a managed PFO marketplace');
+  const marker=path.join(dir,MARKER_FILE),legacyMarker=path.join(dir,LEGACY_MARKER_FILE);
+  if(fs.existsSync(dir)&&fs.readdirSync(dir).length&&!fs.existsSync(marker)&&!fs.existsSync(legacyMarker))throw new Error(`Target is not a managed ${BRAND_NAME} marketplace`);
   return dir;
 }
-export async function installCodex({target=MARKETPLACE_DIR,dryRun=false,register=true,source=process.env.PRO_CODEX_MARKETPLACE_SOURCE || 'git'}={}) {
+export async function installCodex({target=MARKETPLACE_DIR,dryRun=false,register=true,source=readBatonEnv('CODEX_MARKETPLACE_SOURCE') || 'git'}={}) {
   if(!['git','local'].includes(source))throw new Error('Marketplace source must be git or local');
   // Git registration owns its deployment transaction; never overwrite the old local install first.
   if(register && source==='git') {
     if(dryRun)return {platform:'codex',source,repository:MARKETPLACE_URL,ref:MARKETPLACE_REF,dryRun:true,registered:false};
     return {platform:'codex',...await registerMarketplace(ROOT_DIR,{source}),dryRun:false};
   }
-  const dir=validateTarget(target);const files=codexMarketplaceFiles();const marker=readJson(path.join(dir,'.pfo-marketplace.json'));let changed=0;
-  const previousOwned=marker?.files || (marker ? ['plugins/pro-flash-orchestrator/scripts/report.mjs'] : []);
+  const dir=validateTarget(target);const files=codexMarketplaceFiles();const marker=readJson(path.join(dir,MARKER_FILE)) || readJson(path.join(dir,LEGACY_MARKER_FILE));let changed=0;
+  const previousOwned=marker?.files || (marker ? [`plugins/${LEGACY_PLUGIN_SLUG}/scripts/report.mjs`] : []);
   const wanted=new Set(files.map(f=>f.to));
   for(const old of previousOwned){
     if(wanted.has(old))continue;const dst=path.resolve(dir,old),rel=path.relative(dir,dst);
-    if(!rel || rel.startsWith('..') || path.isAbsolute(rel) || !old.startsWith('plugins/pro-flash-orchestrator/'))throw new Error('Invalid obsolete deployment path');
+    if(!rel || rel.startsWith('..') || path.isAbsolute(rel) || !(old.startsWith(`plugins/${PLUGIN_SLUG}/`) || old.startsWith(`plugins/${LEGACY_PLUGIN_SLUG}/`)))throw new Error('Invalid obsolete deployment path');
     let ancestor=dir;for(const part of rel.split(path.sep)){ancestor=path.join(ancestor,part);if(fs.existsSync(ancestor)&&fs.lstatSync(ancestor).isSymbolicLink())throw new Error('Unsafe obsolete deployment path through symbolic link');}
     if(fs.existsSync(dst)){if(fs.lstatSync(dst).isSymbolicLink() || !fs.statSync(dst).isFile())throw new Error('Unsafe obsolete deployment file');changed++;if(!dryRun)fs.unlinkSync(dst);}
   }
@@ -76,7 +81,9 @@ export async function installCodex({target=MARKETPLACE_DIR,dryRun=false,register
     finally {if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
   }
   if(!dryRun) {
-    writeJson(path.join(dir,'.pfo-marketplace.json'),{name:'pro-flash-orchestrator',version:JSON.parse(readProjectFile('plugin.json')).version,files:files.map(f=>f.to)});
+    writeJson(path.join(dir,MARKER_FILE),{name:PLUGIN_SLUG,version:JSON.parse(readProjectFile('plugin.json')).version,files:files.map(f=>f.to)});
+    if(fs.existsSync(path.join(dir,LEGACY_MARKER_FILE)))fs.unlinkSync(path.join(dir,LEGACY_MARKER_FILE));
+    migrateLegacyControlDir(codexHome(),CONTROL_DIR);
     fs.mkdirSync(CONTROL_DIR,{recursive:true});
     if(!fs.existsSync(path.join(CONTROL_DIR,'config.json')))writeJson(path.join(CONTROL_DIR,'config.json'),{workerModel:'gpt-5-mini',workerReasoningEffort:'low'});
     if(!fs.existsSync(path.join(CONTROL_DIR,'mode.json')))writeJson(path.join(CONTROL_DIR,'mode.json'),{mode:'enforce'});

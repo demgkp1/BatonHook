@@ -1,23 +1,30 @@
 #!/usr/bin/env node
 /**
- * Cursor adapter installer (L1). Installs the runtime into
- * <cursor-home>/pro-flash-orchestrator, merges the hook registrations into
+ * BatonHook Cursor adapter installer (L1). Installs the runtime into
+ * <cursor-home>/batonhook, merges the hook registrations into
  * <cursor-home>/hooks.json (user level), and copies the rules + subagent
  * definitions into <cursor-home>/rules and <cursor-home>/agents.
  * Existing foreign hooks are preserved; only entries pointing at this
- * adapter's cursor-hook.mjs are replaced/removed.
+ * adapter's cursor-hook.mjs (including legacy pro-flash-orchestrator hooks)
+ * are replaced/removed.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, PLUGIN_SLUG, LEGACY_PLUGIN_SLUG } from '../../scripts/env.mjs';
 
 const ADAPTER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(path.dirname(ADAPTER_DIR));
-const HOOK_MARKER = 'pro-flash-orchestrator/scripts/cursor-hook.mjs';
+const HOOK_MARKER = `${PLUGIN_SLUG}/scripts/cursor-hook.mjs`;
+const LEGACY_HOOK_MARKER = `${LEGACY_PLUGIN_SLUG}/scripts/cursor-hook.mjs`;
 
 export function cursorHome() {
   return process.env.CURSOR_HOME || path.join(os.homedir(), '.cursor');
+}
+
+function lstatSafe(targetPath) {
+  return fs.lstatSync(targetPath, { throwIfNoEntry: false });
 }
 
 function assertNotSymlink(targetPath) {
@@ -183,11 +190,114 @@ function hookEntries(installDir) {
 }
 
 function isOurs(entry) {
-  return Boolean(
-    entry &&
-    typeof entry.command === 'string' &&
-    entry.command.replace(/\\/g, '/').toLowerCase().includes(HOOK_MARKER)
-  );
+  if (!entry || typeof entry.command !== 'string') return false;
+  const normalized = entry.command.replace(/\\/g, '/').toLowerCase();
+  return normalized.includes(HOOK_MARKER) || normalized.includes(LEGACY_HOOK_MARKER);
+}
+
+function migrateLegacyCursorInstall(home, installDir, { dryRun = false } = {}) {
+  const legacyRule = path.join(home, 'rules', `${LEGACY_PLUGIN_SLUG}.mdc`);
+  const legacyDataDir = path.join(home, 'plugin-data', LEGACY_PLUGIN_SLUG);
+  const targetDataDir = path.join(home, 'plugin-data', PLUGIN_SLUG);
+  const legacyInstallDir = path.join(home, LEGACY_PLUGIN_SLUG);
+
+  const report = {
+    legacyRuleFound: false,
+    legacyRuleRemoved: false,
+    legacyRulePath: legacyRule,
+    migratedPluginDataFiles: [],
+    legacyInstallFound: false,
+    legacyInstallRemoved: false,
+    legacyInstallDir,
+    dryRun,
+  };
+
+  const ruleStat = lstatSafe(legacyRule);
+  if (ruleStat) {
+    report.legacyRuleFound = true;
+    if (ruleStat.isSymbolicLink() || !ruleStat.isFile()) {
+      report.legacyRuleSkipped = 'symlink-or-not-file';
+    } else if (!dryRun) {
+      fs.unlinkSync(legacyRule);
+      report.legacyRuleRemoved = true;
+    }
+  }
+
+  const dataRoot = path.join(home, 'plugin-data');
+  const dataRootStat = lstatSafe(dataRoot);
+  const legacyDataStat = lstatSafe(legacyDataDir);
+  const targetDataStat = lstatSafe(targetDataDir);
+  if (
+    (!dataRootStat || (!dataRootStat.isSymbolicLink() && dataRootStat.isDirectory())) &&
+    legacyDataStat && !legacyDataStat.isSymbolicLink() && legacyDataStat.isDirectory() &&
+    (!targetDataStat || (!targetDataStat.isSymbolicLink() && targetDataStat.isDirectory()))
+  ) {
+    const walkData = (dir, prefix = '') => {
+      for (const entry of fs.readdirSync(dir)) {
+        const srcPath = path.join(dir, entry);
+        const rel = prefix ? `${prefix}/${entry}` : entry;
+        const st = lstatSafe(srcPath);
+        if (!st || st.isSymbolicLink()) continue;
+        if (st.isDirectory()) {
+          walkData(srcPath, rel);
+          continue;
+        }
+        if (!st.isFile()) continue;
+        const dstPath = path.join(targetDataDir, ...rel.split('/'));
+        checkParents(targetDataDir, rel);
+        if (lstatSafe(dstPath)) continue;
+        report.migratedPluginDataFiles.push(rel);
+        if (!dryRun) {
+          fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+          fs.copyFileSync(srcPath, dstPath, fs.constants.COPYFILE_EXCL);
+        }
+      }
+    };
+    walkData(legacyDataDir);
+  }
+
+  const sourceDir = path.resolve(ROOT);
+  const resolvedInstall = path.resolve(installDir);
+  const resolvedLegacy = path.resolve(legacyInstallDir);
+  if (path.relative(resolvedLegacy, resolvedInstall) === '' || path.relative(sourceDir, resolvedLegacy) === '') {
+    report.legacyInstallSkipped = 'protected-path';
+    return report;
+  }
+
+  const legacyStat = lstatSafe(resolvedLegacy);
+  if (!legacyStat) return report;
+  report.legacyInstallFound = true;
+  if (legacyStat.isSymbolicLink() || !legacyStat.isDirectory()) {
+    report.legacyInstallSkipped = 'symlink-or-not-directory';
+    return report;
+  }
+  if (lstatSafe(path.join(resolvedLegacy, '.git'))) {
+    report.legacyInstallSkipped = 'git-checkout';
+    return report;
+  }
+  const legacyManifestPath = path.join(resolvedLegacy, 'plugin.json');
+  const legacyManifestStat = lstatSafe(legacyManifestPath);
+  if (!legacyManifestStat || legacyManifestStat.isSymbolicLink() || !legacyManifestStat.isFile()) {
+    report.legacyInstallSkipped = 'missing-manifest';
+    return report;
+  }
+  let legacyManifest;
+  try {
+    legacyManifest = JSON.parse(fs.readFileSync(legacyManifestPath, 'utf8'));
+  } catch {
+    report.legacyInstallSkipped = 'invalid-manifest';
+    return report;
+  }
+  if (legacyManifest?.name !== LEGACY_PLUGIN_SLUG) {
+    report.legacyInstallSkipped = 'manifest-mismatch';
+    return report;
+  }
+
+  if (!dryRun) {
+    fs.rmSync(resolvedLegacy, { recursive: true, force: true });
+    report.legacyInstallRemoved = true;
+  }
+  return report;
 }
 
 export function mergeHooks(existing, installDir) {
@@ -216,9 +326,9 @@ export function stripHooks(existing) {
 
 export async function installCursor({ target, dryRun = false, uninstall = false } = {}) {
   const home = cursorHome();
-  const installDir = path.resolve(target || path.join(home, 'pro-flash-orchestrator'));
+  const installDir = path.resolve(target || path.join(home, PLUGIN_SLUG));
   const hooksFile = path.join(home, 'hooks.json');
-  const rulesTarget = path.join(home, 'rules', 'pro-flash-orchestrator.mdc');
+  const rulesTarget = path.join(home, 'rules', `${PLUGIN_SLUG}.mdc`);
   const agentFiles = ['flash-research.md', 'flash-worker.md']
     .map((name) => ({ from: path.join(ADAPTER_DIR, 'agents', name), to: path.join(home, 'agents', name) }));
 
@@ -252,6 +362,7 @@ export async function installCursor({ target, dryRun = false, uninstall = false 
   }
 
   const runtime = installCursorRuntime(installDir, { dryRun });
+  const migration = migrateLegacyCursorInstall(home, installDir, { dryRun });
   const hooksState = readExistingHooksJson(hooksFile);
   const merged = mergeHooks(hooksState.data, installDir);
 
@@ -268,15 +379,15 @@ export async function installCursor({ target, dryRun = false, uninstall = false 
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(hooksFile, JSON.stringify(merged, null, 2) + '\n');
     fs.mkdirSync(path.dirname(rulesTarget), { recursive: true });
-    fs.copyFileSync(path.join(ADAPTER_DIR, 'rules', 'pro-flash-orchestrator.mdc'), rulesTarget);
+    fs.copyFileSync(path.join(ADAPTER_DIR, 'rules', `${PLUGIN_SLUG}.mdc`), rulesTarget);
     for (const file of agentFiles) {
       fs.mkdirSync(path.dirname(file.to), { recursive: true });
       fs.copyFileSync(file.from, file.to);
     }
   }
   return {
-    platform: 'cursor', action: 'install', installDir, hooksFile,
-    rules: rulesTarget, agents: agentFiles.map((f) => f.to), runtime, dryRun,
+    brand: BRAND_NAME, platform: 'cursor', action: 'install', installDir, hooksFile,
+    rules: rulesTarget, agents: agentFiles.map((f) => f.to), runtime, migration, dryRun,
   };
 }
 

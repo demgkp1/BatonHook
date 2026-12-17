@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
- * Claude Code L2 adapter offline end-to-end doctor.
+ * BatonHook Claude Code L2 adapter offline end-to-end doctor.
  *
- * Isolates `PRO_STATE_DIR` in a temporary directory and exercises every hook
- * stage in the Claude Code L2 pipeline:
+ * Isolates `BATON_STATE_DIR` / `PRO_STATE_DIR` in a temporary directory and
+ * exercises every hook stage in the Claude Code L2 pipeline:
  *   1. SessionStart rule injection
  *   2. UserPromptSubmit tier resolution & [DIRECT] single-turn bypass
  *   3. PreToolUse(Read) large-file auto-slicing & multi-file read quota
  *   4. PreToolUse(Write/Edit) glue exemption, 3rd-file deny & subagent mutex
- *   5. PreToolUse(Task/Agent) opus->haiku rewrite, [PRO-CONTRACT] + [ESCALATE],
+ *   5. PreToolUse(Task/Agent) opus->haiku rewrite, [BATON-WORKER] + [BATON-CONTRACT] + [ESCALATE],
  *      and user [FORCE-PRO] preservation
  *   6. PostToolUse(Task) routeFallback self-healing & PostToolUse(Bash) failure tracking
  */
@@ -17,18 +17,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, readBatonEnv } from '../../scripts/env.mjs';
 
 const ADAPTER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(path.dirname(ADAPTER_DIR));
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'pfo-claude-doctor-'));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'batonhook-claude-doctor-'));
 const STATE_DIR = path.join(TMP, 'state');
 const WORKSPACE = path.join(TMP, 'workspace');
 fs.mkdirSync(STATE_DIR, { recursive: true });
 fs.mkdirSync(WORKSPACE, { recursive: true });
 
+process.env.BATON_STATE_DIR = STATE_DIR;
 process.env.PRO_STATE_DIR = STATE_DIR;
+process.env.BATON_HARNESS = 'claude';
 process.env.PRO_HARNESS = 'claude';
+process.env.BATON_MODE = 'enforce';
 process.env.PRO_MODE = 'enforce';
 
 const lib = await import('../../scripts/lib.mjs');
@@ -50,11 +54,15 @@ function assert(cond, msg) {
 function runHook(scriptName, payload, extraEnv = {}) {
   const env = {
     ...process.env,
+    BATON_STATE_DIR: STATE_DIR,
     PRO_STATE_DIR: STATE_DIR,
+    BATON_HARNESS: 'claude',
     PRO_HARNESS: 'claude',
+    BATON_MODE: 'enforce',
     PRO_MODE: 'enforce',
     ...extraEnv,
   };
+  delete env.BATON_TEST;
   delete env.PRO_TEST;
   delete env.ARGON_TEST;
   const res = spawnSync(process.execPath, [path.join(ROOT, 'scripts', scriptName)], {
@@ -92,7 +100,7 @@ try {
   fs.writeFileSync(sharedFile, 'export const shared = true;\n');
 
   // 1. SessionStart
-  check('1. SessionStart injects Claude Code L2 rules', () => {
+  check(`1. SessionStart injects ${BRAND_NAME} Claude Code L2 rules`, () => {
     const out = runHook('session-start.mjs', {
       hook_event_name: 'SessionStart',
       session_id: 'claude-sess-1',
@@ -101,7 +109,7 @@ try {
     });
     const ctx = out.hookSpecificOutput?.additionalContext || '';
     assert(out.hookSpecificOutput?.hookEventName === 'SessionStart', `unexpected event: ${JSON.stringify(out)}`);
-    assert(ctx.includes('Pro-Flash Orchestrator Active'), `missing activation banner: ${ctx}`);
+    assert(ctx.includes(`${BRAND_NAME} Active`), `missing activation banner: ${ctx}`);
   });
 
   // 2. UserPromptSubmit tier resolution & [DIRECT] single-turn bypass
@@ -261,8 +269,8 @@ try {
     assert(sub2.hookSpecificOutput?.permissionDecisionReason?.includes('并发互斥守门'), `expected mutex reason: ${JSON.stringify(sub2)}`);
   });
 
-  // 5. PreToolUse(Task/Agent) opus->haiku + [PRO-CONTRACT] + [ESCALATE] vs [FORCE-PRO]
-  check('5. PreToolUse(Task/Agent) downgrades opus->haiku with [ESCALATE] contract, preserves [FORCE-PRO]', () => {
+  // 5. PreToolUse(Task/Agent) opus->haiku + [BATON-WORKER] + [BATON-CONTRACT] + [ESCALATE] vs [FORCE-PRO]
+  check('5. PreToolUse(Task/Agent) downgrades opus->haiku with [BATON-CONTRACT] & [ESCALATE], preserves [FORCE-PRO]', () => {
     runHook('pre-invocation.mjs', {
       hook_event_name: 'UserPromptSubmit',
       session_id: 'claude-sess-5',
@@ -282,7 +290,8 @@ try {
     });
     assert(taskOut.hookSpecificOutput?.permissionDecision === 'allow', JSON.stringify(taskOut));
     assert(taskOut.hookSpecificOutput?.updatedInput?.model === 'haiku', `expected haiku: ${JSON.stringify(taskOut)}`);
-    assert(taskOut.hookSpecificOutput?.updatedInput?.prompt?.includes('[PRO-CONTRACT]'), 'missing [PRO-CONTRACT]');
+    assert(taskOut.hookSpecificOutput?.updatedInput?.prompt?.includes('[BATON-WORKER]'), 'missing [BATON-WORKER]');
+    assert(taskOut.hookSpecificOutput?.updatedInput?.prompt?.includes('[BATON-CONTRACT]'), 'missing [BATON-CONTRACT]');
     assert(taskOut.hookSpecificOutput?.updatedInput?.prompt?.includes('[ESCALATE]'), 'missing [ESCALATE]');
 
     // User [FORCE-PRO] preserves opus
@@ -365,13 +374,14 @@ try {
     assert(childState.subagentCommands.at(-1)?.exitOk === false, 'expected exitOk=false on recorded command');
   });
 } finally {
-  if (process.env.PRO_CLAUDE_DOCTOR_KEEP !== '1') {
+  if (readBatonEnv('CLAUDE_DOCTOR_KEEP') !== '1') {
     fs.rmSync(TMP, { recursive: true, force: true });
   }
 }
 
 const failed = checks.filter((c) => !c.ok);
 console.log(JSON.stringify({
+  brand: BRAND_NAME,
   platform: 'claude',
   level: 'L2',
   version: lib.PLUGIN_VERSION,

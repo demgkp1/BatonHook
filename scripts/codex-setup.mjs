@@ -7,14 +7,28 @@ import crypto from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {codexHome,readJson,writeJson,workerConfig,verificationStatus,providerIdentity,redact} from './codex-runtime.mjs';
 import {inspectNative} from './codex-app-server.mjs';
-export const CONTROL_DIR=path.join(codexHome(),'plugin-data','pro-flash-orchestrator');
-export const MARKETPLACE_NAME='pro-flash-local';
-export const PLUGIN_ID='pro-flash-orchestrator@'+MARKETPLACE_NAME;
-export const MARKETPLACE_URL='https://github.com/demgkp1/pro-flash-orchestrator.git';
+import {
+  BRAND_NAME,
+  PLUGIN_SLUG,
+  LEGACY_PLUGIN_SLUG,
+  GITHUB_REPO_GIT,
+  CODEX_MARKETPLACE_NAME,
+  LEGACY_CODEX_MARKETPLACE_NAME,
+  CODEX_PLUGIN_ID,
+  LEGACY_CODEX_PLUGIN_ID,
+  CODEX_BRIDGE_MARKER,
+  LEGACY_CODEX_BRIDGE_MARKER,
+  readBatonEnv,
+} from './env.mjs';
+export const CONTROL_DIR=path.join(codexHome(),'plugin-data',PLUGIN_SLUG);
+export const MARKETPLACE_NAME=CODEX_MARKETPLACE_NAME;
+export const PLUGIN_ID=CODEX_PLUGIN_ID;
+export const MARKETPLACE_URL=GITHUB_REPO_GIT;
 export const MARKETPLACE_REF='codex-marketplace';
-const BRIDGE='PFO_NATIVE_BRIDGE';
+const BRIDGE=CODEX_BRIDGE_MARKER;
 export function nativeCommand(args,{cwd=process.cwd(),timeout=60000}={}) {
-  const r=spawnSync(process.env.PFO_CODEX_BIN || 'codex',args,{cwd,encoding:'utf8',timeout,windowsHide:true,maxBuffer:16*1024*1024});
+  const bin=readBatonEnv('CODEX_BIN',{legacy:['PFO_CODEX_BIN']}) || 'codex';
+  const r=spawnSync(bin,args,{cwd,encoding:'utf8',timeout,windowsHide:true,maxBuffer:16*1024*1024});
   if(r.error || r.status!==0)throw new Error(redact(r.error?.message || r.stderr || r.stdout || 'Codex command failed').slice(0,1500));
   return r.stdout;
 }
@@ -83,22 +97,25 @@ function sameSource(previous,source,url,ref,root) {
   try {return fs.realpathSync(previous.source)===fs.realpathSync(root);}
   catch {return path.resolve(previous.source)===path.resolve(root);}
 }
-function marketplaceRoot(output) {
-  const result=JSON.parse(output),entries=Array.isArray(result)?result:result.marketplaces || result.data || [];
-  const entry=entries.find(value=>value.name===MARKETPLACE_NAME);
+function marketplaceEntries(output) {
+  const result=JSON.parse(output);
+  return Array.isArray(result)?result:result.marketplaces || result.data || [];
+}
+function marketplaceRoot(output, name = MARKETPLACE_NAME) {
+  const entry=marketplaceEntries(output).find(value=>value.name===name);
   return entry?.root?path.resolve(entry.root):null;
 }
-export function installedPlugin(output) {
+export function installedPlugin(output, pluginId = PLUGIN_ID) {
   const result=JSON.parse(output);
   if(!Array.isArray(result.installed))throw new Error('Unsupported Codex plugin list JSON: expected installed array');
-  const entry=result.installed.find(plugin=>plugin.pluginId===PLUGIN_ID&&plugin.installed===true);
+  const entry=result.installed.find(plugin=>plugin.pluginId===pluginId&&plugin.installed===true);
   if(!entry)return {installed:false};
   if(typeof entry.enabled!=='boolean'||typeof entry.version!=='string')throw new Error('Codex did not report the installed plugin version/enabled state');
   return {installed:true,enabled:entry.enabled,version:entry.version};
 }
 function pluginCacheSnapshot(home) {
   // Native CLI 0.171 stores versioned caches here. Never touch another plugin or the local origin.
-  const root=path.resolve(home,'plugins','cache',MARKETPLACE_NAME,'pro-flash-orchestrator');
+  const root=path.resolve(home,'plugins','cache',MARKETPLACE_NAME,PLUGIN_SLUG);
   let current=path.resolve(home);
   for(const part of path.relative(current,root).split(path.sep)){
     current=path.join(current,part);
@@ -133,6 +150,13 @@ function setPluginEnabled(file,enabled) {
   const next=parts.map(value=>value.text).join('');
   if(next!==original)atomicContents(file,Buffer.from(next));
 }
+function isOwnedHookEntry(hook) {
+  const cmd=`${hook?.command || ''}\n${hook?.commandWindows || ''}`;
+  return cmd.includes(BRIDGE)
+    || cmd.includes(LEGACY_CODEX_BRIDGE_MARKER)
+    || cmd.includes(`${PLUGIN_SLUG}/scripts/codex-hook.mjs`)
+    || cmd.includes(`${LEGACY_PLUGIN_SLUG}/scripts/codex-hook.mjs`);
+}
 function restoreHooks(file,before) {
   const current=readContents(file);
   if((current===null&&before===null)||(before!==null&&current?.equals(before)))return;
@@ -143,7 +167,7 @@ function restoreHooks(file,before) {
     for(const [event,groups]of Object.entries(registry.hooks || {})){
       if(!Array.isArray(groups))throw new Error('Cannot safely restore malformed hook groups');
       const kept=groups.map(group=>({...group,hooks:(group.hooks || []).filter(hook=>
-        String(hook.command || hook.commandWindows || '').includes(BRIDGE)===wantOwned)})).filter(group=>group.hooks.length);
+        isOwnedHookEntry(hook)===wantOwned)})).filter(group=>group.hooks.length);
       if(kept.length)hooks[event]=kept;
     }
     return hooks;
@@ -159,16 +183,16 @@ function restoreHooks(file,before) {
 }
 export function validateMarketplaceRoot(root) {
   const manifest=readJson(path.join(root,'.agents/plugins/marketplace.json'));
-  const entry=manifest?.plugins?.find(value=>value.name==='pro-flash-orchestrator');
-  if(manifest?.name!==MARKETPLACE_NAME || entry?.source?.source!=='local' || entry.source.path!=='./plugins/pro-flash-orchestrator')
+  const entry=manifest?.plugins?.find(value=>value.name===PLUGIN_SLUG);
+  if(manifest?.name!==MARKETPLACE_NAME || entry?.source?.source!=='local' || entry.source.path!==`./plugins/${PLUGIN_SLUG}`)
     throw new Error('Expected '+MARKETPLACE_NAME+' with its complete relative local plugin package');
-  const pluginRoot=path.join(root,'plugins','pro-flash-orchestrator');
+  const pluginRoot=path.join(root,'plugins',PLUGIN_SLUG);
   const native=readJson(path.join(pluginRoot,'.codex-plugin/plugin.json')),legacy=readJson(path.join(pluginRoot,'plugin.json'));
-  if(native?.name!=='pro-flash-orchestrator'||legacy?.name!==native.name||legacy.version!==native.version||
+  if(native?.name!==PLUGIN_SLUG||legacy?.name!==native.name||legacy.version!==native.version||
     !/^\d+\.\d+\.\d+$/.test(native?.version || '')||native.hooks!=='./hooks/hooks.json')
     throw new Error('Invalid or mismatched stable Codex plugin manifests');
-  for(const relative of ['.agents/plugins/marketplace.json','plugins/pro-flash-orchestrator/.codex-plugin/plugin.json',
-    'plugins/pro-flash-orchestrator/plugin.json','plugins/pro-flash-orchestrator/hooks/hooks.json','plugins/pro-flash-orchestrator/scripts/codex-hook.mjs']){
+  for(const relative of ['.agents/plugins/marketplace.json',`plugins/${PLUGIN_SLUG}/.codex-plugin/plugin.json`,
+    `plugins/${PLUGIN_SLUG}/plugin.json`,`plugins/${PLUGIN_SLUG}/hooks/hooks.json`,`plugins/${PLUGIN_SLUG}/scripts/codex-hook.mjs`]){
     let current=path.resolve(root);
     for(const part of relative.split('/')){current=path.join(current,part);if(fs.lstatSync(current).isSymbolicLink())throw new Error('Marketplace package cannot contain symbolic links');}
     if(!fs.statSync(current).isFile())throw new Error('Missing Codex runtime file: '+relative);
@@ -186,20 +210,59 @@ function runtimeHash(root) {
   for(const file of list.sort()){h.update(path.relative(root,file));h.update(fs.readFileSync(file));}
   return h.digest('hex');
 }
+export function migrateLegacyControlDir(home=codexHome(),controlDir=path.join(home,'plugin-data',PLUGIN_SLUG)) {
+  const legacyDir=path.join(home,'plugin-data',LEGACY_PLUGIN_SLUG);
+  if(!fs.existsSync(legacyDir) || fs.lstatSync(legacyDir).isSymbolicLink() || !fs.lstatSync(legacyDir).isDirectory())return {migrated:0};
+  let cur=path.resolve(home);
+  for(const part of path.relative(cur,path.resolve(controlDir)).split(path.sep).filter(Boolean)){
+    cur=path.join(cur,part);
+    if(fs.existsSync(cur) && fs.lstatSync(cur).isSymbolicLink())throw new Error('Refusing migration through symbolic link');
+  }
+  let migrated=0;
+  function copyMissing(srcDir,dstDir){
+    fs.mkdirSync(dstDir,{recursive:true});
+    for(const entry of fs.readdirSync(srcDir,{withFileTypes:true})){
+      if(entry.isSymbolicLink())continue;
+      const src=path.join(srcDir,entry.name),dst=path.join(dstDir,entry.name);
+      if(entry.isDirectory()){copyMissing(src,dst);continue;}
+      if(!entry.isFile() || /\.(?:lock|tmp)$/i.test(entry.name))continue;
+      if(!fs.existsSync(dst)){
+        try{fs.copyFileSync(src,dst,fs.constants.COPYFILE_EXCL);migrated++;}
+        catch(err){if(err.code!=='EEXIST')throw err;}
+      }
+    }
+  }
+  copyMissing(legacyDir,controlDir);
+  return {migrated,from:legacyDir,to:controlDir};
+}
+export function cleanupLegacyLocalMarketplace(home=codexHome()) {
+  const legacyDir=path.join(home,'local-marketplaces',LEGACY_PLUGIN_SLUG);
+  if(!fs.existsSync(legacyDir))return {removed:false,reason:'not-found'};
+  let current=path.resolve(home);
+  for(const part of ['local-marketplaces',LEGACY_PLUGIN_SLUG]){
+    current=path.join(current,part);
+    if(fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink())return {removed:false,reason:'symlink'};
+  }
+  if(!fs.lstatSync(legacyDir).isDirectory())return {removed:false,reason:'not-directory'};
+  if(fs.existsSync(path.join(legacyDir,'.git')))return {removed:false,reason:'git-checkout'};
+  if(!fs.existsSync(path.join(legacyDir,'.pfo-marketplace.json')))return {removed:false,reason:'missing-marker'};
+  fs.rmSync(legacyDir,{recursive:true,force:true});
+  return {removed:true,path:legacyDir};
+}
 export function connectNativeHooks(pluginRoot,{remove=false,hookFile=path.join(codexHome(),'hooks.json'),controlDir=CONTROL_DIR}={}) {
   const original=readJson(hookFile,{hooks:{}});
   if(!original || typeof original!=='object' || !original.hooks || typeof original.hooks!=='object' || Array.isArray(original.hooks))throw new Error('Cannot safely merge existing Codex hooks.json');
   const next=structuredClone(original);
   for(const [event,groups] of Object.entries(next.hooks)){
     if(!Array.isArray(groups))throw new Error('Invalid existing hook event: '+event);
-    next.hooks[event]=groups.map(g=>({...g,hooks:(g.hooks || []).filter(h=>!String(h.command || h.commandWindows || '').includes(BRIDGE))})).filter(g=>g.hooks.length);
+    next.hooks[event]=groups.map(g=>({...g,hooks:(g.hooks || []).filter(h=>!isOwnedHookEntry(h))})).filter(g=>g.hooks.length);
     if(!next.hooks[event].length)delete next.hooks[event];
   }
   if(!remove) {
     const template=JSON.parse(fs.readFileSync(path.join(pluginRoot,'hooks/hooks.json'),'utf8'));
     const encoded=Buffer.from(path.resolve(pluginRoot)).toString('base64');
     const hash=runtimeHash(pluginRoot);
-    const code='/* '+BRIDGE+' '+hash+' */ process.env.PFO_HOOK_SOURCE="user";process.env.PLUGIN_ROOT=Buffer.from("'+encoded+'","base64").toString("utf8");import(require("node:url").pathToFileURL(require("node:path").join(process.env.PLUGIN_ROOT,"scripts/codex-hook.mjs")).href)';
+    const code='/* '+BRIDGE+' '+hash+' */ process.env.BATON_HOOK_SOURCE="user";process.env.PFO_HOOK_SOURCE="user";process.env.PLUGIN_ROOT=Buffer.from("'+encoded+'","base64").toString("utf8");import(require("node:url").pathToFileURL(require("node:path").join(process.env.PLUGIN_ROOT,"scripts/codex-hook.mjs")).href)';
     const unix=code.replaceAll('"',"'");
     const psLiteral=v=>"'"+v.replaceAll("'","''")+"'";
     const windows='powershell.exe -NoProfile -Command "& '+psLiteral(process.execPath.replaceAll('\\','/'))+' -e '+psLiteral(unix)+'"';
@@ -217,11 +280,14 @@ export function connectNativeHooks(pluginRoot,{remove=false,hookFile=path.join(c
   }
   return {changed,path:hookFile,source:remove?'removed':'native-user-hooks',requiresReview:changed&&!remove};
 }
+export function disconnectNativeHooks(pluginRoot,options={}) {
+  return connectNativeHooks(pluginRoot,{...options,remove:true});
+}
 export async function registerMarketplace(target,options={}) {
-  const source=options.source || process.env.PRO_CODEX_MARKETPLACE_SOURCE || 'git';
+  const source=options.source || readBatonEnv('CODEX_MARKETPLACE_SOURCE') || 'git';
   const url=options.url || MARKETPLACE_URL,ref=options.ref || MARKETPLACE_REF;
   const run=options.command || nativeCommand,git=options.git || gitCommand,inspect=options.inspect || inspectNative;
-  const home=options.codexDir || codexHome(),controlDir=options.controlDir || path.join(home,'plugin-data','pro-flash-orchestrator');
+  const home=options.codexDir || codexHome(),controlDir=options.controlDir || path.join(home,'plugin-data',PLUGIN_SLUG);
   const hookFile=options.hookFile || path.join(home,'hooks.json'),configFile=path.join(home,'config.toml');
   const installerRoot=path.resolve(target);
   if(!['git','local'].includes(source))throw new Error('Marketplace source must be git or local');
@@ -230,7 +296,7 @@ export async function registerMarketplace(target,options={}) {
   const snapshots=new Map();
   try {
     if(source==='git'){
-      temporary=fs.mkdtempSync(path.join(os.tmpdir(),'pfo-codex-register-'));
+      temporary=fs.mkdtempSync(path.join(os.tmpdir(),'baton-codex-register-'));
       const preflight=path.join(temporary,'marketplace');
       try {
         git(['clone','--quiet','--depth','1','--single-branch','--branch',ref,'--',url,preflight],{cwd:installerRoot});
@@ -241,9 +307,13 @@ export async function registerMarketplace(target,options={}) {
       }
     } else validateMarketplaceRoot(installerRoot);
     configBefore=readContents(configFile);
-    const oldRoot=marketplaceRoot(run(['plugin','marketplace','list','--json'],{cwd:installerRoot}));
+    const marketplaceListJson=run(['plugin','marketplace','list','--json'],{cwd:installerRoot});
+    const oldRoot=marketplaceRoot(marketplaceListJson);
+    const hasLegacyMarketplace=Boolean(marketplaceEntries(marketplaceListJson).find(v=>v.name===LEGACY_CODEX_MARKETPLACE_NAME));
     oldSource=previousSource(configBefore,oldRoot);
-    oldInstalled=installedPlugin(run(['plugin','list','--json'],{cwd:installerRoot}));
+    const pluginListJson=run(['plugin','list','--json'],{cwd:installerRoot});
+    oldInstalled=installedPlugin(pluginListJson);
+    const hasLegacyPlugin=installedPlugin(pluginListJson,LEGACY_CODEX_PLUGIN_ID).installed;
     cacheBefore=pluginCacheSnapshot(home);
     for(const file of [hookFile,...['config.json','mode.json','deployment.json'].map(name=>path.join(controlDir,name))])snapshots.set(file,readContents(file));
     // Codex rejects same-name add from a different source. Remove only its source record after preflight.
@@ -261,6 +331,18 @@ export async function registerMarketplace(target,options={}) {
     const installed=installedPlugin(run(['plugin','list','--json'],{cwd:installerRoot}));
     if(!installed.installed||installed.version!==version||(oldInstalled.installed&&installed.enabled!==oldInstalled.enabled))
       throw new Error('Codex did not confirm the requested installed plugin version/enabled state');
+    if(hasLegacyPlugin){try{run(['plugin','remove',LEGACY_CODEX_PLUGIN_ID],{cwd:installerRoot});}catch{}}
+    if(hasLegacyMarketplace){try{run(['plugin','marketplace','remove',LEGACY_CODEX_MARKETPLACE_NAME],{cwd:installerRoot});}catch{}}
+    const legacyLocalDir=path.join(home,'local-marketplaces',LEGACY_PLUGIN_SLUG);
+    let sameAsLegacy=false;
+    try{
+      if(fs.existsSync(legacyLocalDir)){
+        const realInst=fs.realpathSync(installerRoot),realLeg=fs.realpathSync(legacyLocalDir);
+        sameAsLegacy=realInst===realLeg||realInst.startsWith(realLeg+path.sep);
+      }
+    }catch{}
+    if(!sameAsLegacy)cleanupLegacyLocalMarketplace(home);
+    migrateLegacyControlDir(home,controlDir);
     const native=await inspect({cwd:root});
     const bundled=native.hooks.filter(h=>h.source==='plugin');
     const wiring=connectNativeHooks(pluginRoot,{remove:bundled.length===6,hookFile,controlDir});
@@ -270,7 +352,7 @@ export async function registerMarketplace(target,options={}) {
     writeJson(path.join(controlDir,'deployment.json'),{...readJson(path.join(controlDir,'deployment.json'),{}),
       target:root,installerSource:installerRoot,registered:true,source,repository:source==='git'?url:null,ref:source==='git'?ref:null,version,wiring,updatedAt:new Date().toISOString()});
     return {registered:true,marketplace:MARKETPLACE_NAME,plugin:PLUGIN_ID,source,ref:source==='git'?ref:null,target:root,version,wiring,
-      next:'Review Pro-Flash hooks in Settings > Hooks or /hooks, then start a new session. Git snapshots refresh with codex plugin marketplace upgrade pro-flash-local; native UI upgrade still needs release-time acceptance.'};
+      next:`Review ${BRAND_NAME} hooks in Settings > Hooks or /hooks, then start a new session. Git snapshots refresh with codex plugin marketplace upgrade ${MARKETPLACE_NAME}; native UI upgrade still needs release-time acceptance.`};
   } catch(error) {
     if(mutating){
       const recoveryErrors=[];
@@ -301,15 +383,15 @@ export async function registerMarketplace(target,options={}) {
     throw error;
   } finally {
     if(temporary){
-      if(path.dirname(temporary)!==path.resolve(os.tmpdir())||!path.basename(temporary).startsWith('pfo-codex-register-'))throw new Error('Invalid preflight cleanup path');
+      if(path.dirname(temporary)!==path.resolve(os.tmpdir())||!path.basename(temporary).startsWith('baton-codex-register-'))throw new Error('Invalid preflight cleanup path');
       fs.rmSync(temporary,{recursive:true,force:true});
     }
   }
 }
 export async function unregisterMarketplace(target) {
-  const wiring=connectNativeHooks(path.join(target,'plugins','pro-flash-orchestrator'),{remove:true});
-  nativeCommand(['plugin','remove','pro-flash-orchestrator@pro-flash-local']);
-  nativeCommand(['plugin','marketplace','remove','pro-flash-local']);
+  const wiring=connectNativeHooks(path.join(target,'plugins',PLUGIN_SLUG),{remove:true});
+  nativeCommand(['plugin','remove',PLUGIN_ID]);
+  nativeCommand(['plugin','marketplace','remove',MARKETPLACE_NAME]);
   writeJson(path.join(CONTROL_DIR,'deployment.json'),{target,registered:false,uninstalledAt:new Date().toISOString()});
   return {uninstalled:true,wiring,preservedConfiguration:CONTROL_DIR,preservedSource:target};
 }
@@ -323,10 +405,11 @@ function findSession(dir,id) {
   return '';
 }
 export function verifyWorker({cwd=process.cwd(),controlDir=CONTROL_DIR,timeout=180000}={}) {
-  const cfg=workerConfig(controlDir),identity=providerIdentity(cwd),marker='PFO_PROBE_'+crypto.randomBytes(8).toString('hex');
+  const cfg=workerConfig(controlDir),identity=providerIdentity(cwd),marker='BATON_PROBE_'+crypto.randomBytes(8).toString('hex');
   const proof={status:'failed',workerModel:cfg.workerModel,workerReasoningEffort:cfg.workerReasoningEffort,provider:identity.provider,
     providerFingerprint:identity.fingerprint,verifiedAt:new Date().toISOString(),source:'real-codex-probe'};
-  const r=spawnSync(process.env.PFO_CODEX_BIN||'codex',['exec','--sandbox','read-only','--skip-git-repo-check','--disable','hooks','--disable','plugins',
+  const bin=readBatonEnv('CODEX_BIN',{legacy:['PFO_CODEX_BIN']})||'codex';
+  const r=spawnSync(bin,['exec','--sandbox','read-only','--skip-git-repo-check','--disable','hooks','--disable','plugins',
     '--model',cfg.workerModel,'-c','model_reasoning_effort="'+cfg.workerReasoningEffort+'"','--json','--color','never',
     'Reply exactly '+marker+'. Do not call tools or read or change files.'],{cwd,encoding:'utf8',timeout,windowsHide:true,maxBuffer:8*1024*1024});
   const events=(r.stdout||'').split(/\r?\n/).flatMap(line=>{try{return[JSON.parse(line)];}catch{return[];}});

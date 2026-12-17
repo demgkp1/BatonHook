@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ROOT_DIR, runtimeEntries, readProjectFile, renderInstallReadme } from './runtime-files.mjs';
+import { BRAND_NAME, PLUGIN_SLUG, LEGACY_PLUGIN_SLUG, readBatonEnv } from './env.mjs';
 
 function sameFileContent(existing, next) {
   if (existing.equals(next)) return true;
@@ -12,14 +13,130 @@ function sameFileContent(existing, next) {
   return existing.toString('utf8').replace(/\r\n/g, '\n') === next.toString('utf8').replace(/\r\n/g, '\n');
 }
 
+function lstatSafe(targetPath) {
+  return fs.lstatSync(targetPath, { throwIfNoEntry: false });
+}
+
 function checkParents(target, file) {
   let current = target;
   for (const part of ['', ...file.split('/')]) {
     if (part) current = path.join(current, part);
-    if (fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink()) {
+    if (lstatSafe(current)?.isSymbolicLink()) {
       throw new Error(`Refusing to deploy through a symbolic link: ${current}`);
     }
   }
+}
+
+export function migrateLegacyAgyInstall(targetDir, { dryRun = false, pluginDataRoot } = {}) {
+  const installDir = path.resolve(targetDir);
+  const legacyDir = path.join(path.dirname(installDir), LEGACY_PLUGIN_SLUG);
+  const base = {
+    found: false,
+    legacyDir,
+    targetDir: installDir,
+    migratedStateFiles: [],
+    migratedPluginDataFiles: [],
+    removed: false,
+    dryRun,
+  };
+  if (path.relative(legacyDir, installDir) === '' || path.relative(path.resolve(ROOT_DIR), legacyDir) === '') {
+    return { ...base, skippedReason: 'protected-path' };
+  }
+  const legacyStat = lstatSafe(legacyDir);
+  if (!legacyStat) return base;
+  if (legacyStat.isSymbolicLink() || !legacyStat.isDirectory()) {
+    return { ...base, skippedReason: 'symlink-or-not-directory' };
+  }
+  if (lstatSafe(path.join(legacyDir, '.git'))) {
+    return { ...base, skippedReason: 'git-checkout' };
+  }
+  const legacyManifestPath = path.join(legacyDir, 'plugin.json');
+  const legacyManifestStat = lstatSafe(legacyManifestPath);
+  if (!legacyManifestStat || legacyManifestStat.isSymbolicLink() || !legacyManifestStat.isFile()) {
+    return { ...base, skippedReason: 'missing-manifest' };
+  }
+  let legacyManifest;
+  try {
+    legacyManifest = JSON.parse(fs.readFileSync(legacyManifestPath, 'utf8'));
+  } catch {
+    return { ...base, skippedReason: 'invalid-manifest' };
+  }
+  if (legacyManifest?.name !== LEGACY_PLUGIN_SLUG) {
+    return { ...base, skippedReason: 'manifest-mismatch' };
+  }
+
+  const migratedStateFiles = [];
+  const legacyStateDir = path.join(legacyDir, '.state');
+  const legacyStateStat = lstatSafe(legacyStateDir);
+  if (legacyStateStat && !legacyStateStat.isSymbolicLink() && legacyStateStat.isDirectory()) {
+    const targetStateDir = path.join(installDir, '.state');
+    checkParents(installDir, '.state');
+    const walkState = (dir, prefix = '') => {
+      for (const entry of fs.readdirSync(dir)) {
+        const srcPath = path.join(dir, entry);
+        const rel = prefix ? `${prefix}/${entry}` : entry;
+        const st = lstatSafe(srcPath);
+        if (!st || st.isSymbolicLink()) continue;
+        if (st.isDirectory()) {
+          walkState(srcPath, rel);
+          continue;
+        }
+        if (!st.isFile()) continue;
+        const dstPath = path.join(targetStateDir, ...rel.split('/'));
+        checkParents(installDir, `.state/${rel}`);
+        if (lstatSafe(dstPath)) continue;
+        migratedStateFiles.push(rel);
+        if (!dryRun) {
+          fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+          fs.copyFileSync(srcPath, dstPath, fs.constants.COPYFILE_EXCL);
+        }
+      }
+    };
+    walkState(legacyStateDir);
+  }
+
+  const migratedPluginDataFiles = [];
+  const dataRoot = pluginDataRoot
+    ? path.resolve(pluginDataRoot)
+    : path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data');
+  const dataRootStat = lstatSafe(dataRoot);
+  const legacyDataDir = path.join(dataRoot, LEGACY_PLUGIN_SLUG);
+  const legacyDataStat = lstatSafe(legacyDataDir);
+  const targetDataDir = path.join(dataRoot, PLUGIN_SLUG);
+  const targetDataStat = lstatSafe(targetDataDir);
+  if (
+    (!dataRootStat || (!dataRootStat.isSymbolicLink() && dataRootStat.isDirectory())) &&
+    legacyDataStat && !legacyDataStat.isSymbolicLink() && legacyDataStat.isDirectory() &&
+    (!targetDataStat || (!targetDataStat.isSymbolicLink() && targetDataStat.isDirectory()))
+  ) {
+    for (const entry of fs.readdirSync(legacyDataDir)) {
+      if (!entry.toLowerCase().endsWith('.json')) continue;
+      const srcFile = path.join(legacyDataDir, entry);
+      const st = lstatSafe(srcFile);
+      if (!st || st.isSymbolicLink() || !st.isFile()) continue;
+      const dstFile = path.join(targetDataDir, entry);
+      if (lstatSafe(dstFile)) continue;
+      migratedPluginDataFiles.push(entry);
+      if (!dryRun) {
+        fs.mkdirSync(targetDataDir, { recursive: true });
+        fs.copyFileSync(srcFile, dstFile, fs.constants.COPYFILE_EXCL);
+      }
+    }
+  }
+
+  if (!dryRun) {
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+  }
+
+  return {
+    found: true,
+    legacyDir,
+    targetDir: installDir,
+    migratedStateFiles,
+    migratedPluginDataFiles,
+    removed: !dryRun,
+    dryRun,
+  };
 }
 
 export function installRuntime(target, { platform = 'antigravity', dryRun = false } = {}) {
@@ -64,15 +181,17 @@ export function installRuntime(target, { platform = 'antigravity', dryRun = fals
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }
   }
+  const migration = platform === 'antigravity' ? migrateLegacyAgyInstall(installDir, { dryRun }) : null;
   return { source: sourceDir, target: installDir, platform, files: prepared.length,
-    bytes: prepared.reduce((total, file) => total + file.content.length, 0), changed, dryRun };
+    bytes: prepared.reduce((total, file) => total + file.content.length, 0), changed, dryRun,
+    ...(migration ? { migration } : {}) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  let target = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'pro-flash-orchestrator');
+  let target = path.join(os.homedir(), '.gemini', 'config', 'plugins', PLUGIN_SLUG);
   let platform = 'antigravity';
-  let source = process.env.PRO_CODEX_MARKETPLACE_SOURCE || 'git';
+  let source = readBatonEnv('CODEX_MARKETPLACE_SOURCE') || 'git';
   let explicitSource = false;
   let dryRun = false;
   let explicitTarget=false, uninstall=false, register=true;
@@ -96,10 +215,16 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else if(platform === 'cursor') {
     if(!register || explicitSource)throw new Error('These flags apply only to Codex');
     const {installCursor,cursorHome}=await import('../adapters/cursor/install.mjs');
-    if(!explicitTarget)target=path.join(cursorHome(),'pro-flash-orchestrator');
+    if(!explicitTarget)target=path.join(cursorHome(), PLUGIN_SLUG);
     console.log(JSON.stringify(await installCursor({target,dryRun,uninstall}),null,2));
   } else {
     if(uninstall || !register || explicitSource)throw new Error('These flags apply only to Codex');
-    console.log(JSON.stringify(installRuntime(target, { platform, dryRun }), null, 2));
+    const result = installRuntime(target, { platform, dryRun });
+    if (result.migration?.found) {
+      const verb = dryRun ? 'Would migrate' : 'Migrated';
+      const removeVerb = dryRun ? 'would remove' : 'removed';
+      console.error(`[${BRAND_NAME}] ${verb} legacy Antigravity installation from ${result.migration.legacyDir} (${result.migration.migratedStateFiles.length} state file(s), ${result.migration.migratedPluginDataFiles.length} plugin_data JSON file(s); ${removeVerb} legacy directory).`);
+    }
+    console.log(JSON.stringify(result, null, 2));
   }
 }

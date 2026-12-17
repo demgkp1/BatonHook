@@ -5,7 +5,9 @@
     "LICENSE",
     "assets/logo.svg",
     "rules/AGENTS.md",
+    "skills/baton/SKILL.md",
     "skills/flash-dev/SKILL.md",
+    "scripts/env.mjs",
     "scripts/lib.mjs",
     "scripts/session-start.mjs",
     "scripts/pre-invocation.mjs",
@@ -44,7 +46,7 @@
       "adapters/cursor/doctor.mjs",
       "adapters/cursor/install.mjs",
       "adapters/cursor/report.mjs",
-      "adapters/cursor/rules/pro-flash-orchestrator.mdc",
+      "adapters/cursor/rules/batonhook.mdc",
       "adapters/cursor/agents/flash-research.md",
       "adapters/cursor/agents/flash-worker.md"
     ]

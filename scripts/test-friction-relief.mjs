@@ -283,7 +283,7 @@ await test('[DIRECT] prompt marker allows 3rd write & 4th read, then next turn r
   const directPrompt = '[SCALE=M] [DIRECT] quick direct edits';
   start(id);
   const preOut = pre(id, directPrompt, { invocationNum: 1, turn_id: 't1' });
-  assert(ephemeralTexts(preOut).some((m) => m.includes('[Pro-Flash DIRECT]')));
+  assert(ephemeralTexts(preOut).some((m) => m.includes('[BatonHook DIRECT]')));
 
   // Allows 3 writes and 4 reads
   for (let i = 0; i < 3; i += 1) {
@@ -328,7 +328,7 @@ await test('armBypassTurn() consumes single-turn bypass, allows 3rd write & 4th 
   assert.equal(armed.armed, true);
 
   const pre1 = pre(id, prompt1, { invocationNum: 1, turn_id: 't1' });
-  assert(ephemeralTexts(pre1).some((m) => m.includes('[Pro-Flash DIRECT]')));
+  assert(ephemeralTexts(pre1).some((m) => m.includes('[BatonHook DIRECT]')));
   assert.equal(lib.readBypassTurn().armed, false);
 
   for (let i = 0; i < 3; i += 1) {

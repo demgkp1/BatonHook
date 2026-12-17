@@ -89,7 +89,7 @@ try {
     assert(out.overwrite && out.overwrite.Prompt, 'Expected Prompt to be overwritten');
     const prompt = out.overwrite.Prompt;
 
-    assert(prompt.includes('[PRO-CONTRACT]'), 'Must include [PRO-CONTRACT]');
+    assert(prompt.includes('[BATON-CONTRACT]'), 'Must include [BATON-CONTRACT]');
     assert(prompt.includes('【深度研报契约】'), 'Must include 【深度研报契约】');
     assert(prompt.includes('典范报告格式'), 'Must include 典范报告格式');
     assert(prompt.includes('1. 关键模块/任务深度剖析'), 'Must include 1. 关键模块/任务深度剖析');
@@ -98,7 +98,7 @@ try {
     assert(prompt.includes('4. 最有价值的 Top 优化建议'), 'Must include 4. 最有价值的 Top 优化建议');
     assert(prompt.includes('严禁粘贴大段无关源码原文（单段 ≤10 行）'), 'Must include single snippet restriction');
     assert(prompt.includes('因 research 属于只读探路代理，全部研究结论请直接在消息中完整结构化输出'), 'Must include read-only statement');
-    assert(prompt.includes(`[PRO-PARENT:${convId}]`), 'Must include parent link');
+    assert(prompt.includes(`[BATON-PARENT:${convId}]`), 'Must include parent link');
 
     // Crucial check: 30-line restriction abolished
     assert(!prompt.includes('≤30 行'), 'Must NOT include ≤30 行');
@@ -121,13 +121,13 @@ try {
     assert(out2.overwrite && out2.overwrite.Prompt, 'Expected Prompt to be overwritten');
     const prompt2 = out2.overwrite.Prompt;
 
-    assert(prompt2.includes('[PRO-CONTRACT]'), 'Must include [PRO-CONTRACT]');
+    assert(prompt2.includes('[BATON-CONTRACT]'), 'Must include [BATON-CONTRACT]');
     assert(prompt2.includes('【并发调研契约】'), 'Must include 【并发调研契约】');
     assert(prompt2.includes('高密度精要矩阵'), 'Must include 高密度精要矩阵');
     assert(prompt2.includes('禁止尝试写文件'), 'Must include 禁止尝试写文件');
     assert(prompt2.includes('1. 核心结论速查；2. 关键文件与行号证据（file:line）；3. 核心风险隐患；4. Top 优化建议'), 'Must include summary items');
     assert(prompt2.includes('严禁回贴大段无关源码（单段 ≤10 行）'), 'Must include snippet limit');
-    assert(prompt2.includes(`[PRO-PARENT:${convId}]`), 'Must include parent link');
+    assert(prompt2.includes(`[BATON-PARENT:${convId}]`), 'Must include parent link');
     assert(!prompt2.includes('reports/<task>.md'), 'Must NOT include reports/<task>.md');
     assert(!prompt2.includes('≤30 行'), 'Must NOT include ≤30 行');
   });
@@ -140,13 +140,13 @@ try {
     assert(out.overwrite && out.overwrite.Prompt, 'Expected Prompt to be overwritten');
     const prompt = out.overwrite.Prompt;
 
-    assert(prompt.includes('[PRO-CONTRACT]'), 'Must include [PRO-CONTRACT]');
+    assert(prompt.includes('[BATON-CONTRACT]'), 'Must include [BATON-CONTRACT]');
     assert(prompt.includes('完成后仅回复四列表格，禁止粘贴源码（单段代码 ≤10 行）'), 'Must include table prompt');
     assert(prompt.includes('| 文件绝对路径 | 起止行号 | 核心变更 | 自检命令与结果 |'), 'Must include four columns');
     assert(prompt.includes('【多代理并发安全与边界红线】'), 'Must include concurrency safety section');
     assert(prompt.includes('1. 文件互斥红线：专属写入范围与只读参考范围隔离'), 'Must include file mutex rule');
     assert(prompt.includes('2. 精准局部测试红线：自检验证仅运行针对修改模块的单文件局部测试'), 'Must include local test rule');
-    assert(prompt.includes(`[PRO-PARENT:${convId}]`), 'Must include parent link');
+    assert(prompt.includes(`[BATON-PARENT:${convId}]`), 'Must include parent link');
   });
 
   // Test 4: send_message reminder injects updated dual-track reminder
@@ -167,7 +167,7 @@ try {
     const msg = out.overwrite.Message;
 
     assert(msg.includes('Please proceed with the next step.'), 'Original message preserved');
-    assert(msg.includes('[PRO-CONTRACT]'), 'Must include [PRO-CONTRACT]');
+    assert(msg.includes('[BATON-CONTRACT]'), 'Must include [BATON-CONTRACT]');
     assert(
       msg.includes('保持紧凑回报（禁止大段粘贴源码）：工程实现按四列表格回报，调研任务直接回复结构化要点。'),
       'Must include updated dual-track reminder'

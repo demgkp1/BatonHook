@@ -21,8 +21,8 @@ const maintenance=await import('./codex-maintenance.mjs');
 const publication=await import('./publish-codex-marketplace.mjs');
 const {parseInstallArgs}=await import('../adapters/codex/install.mjs');
 const generated=maintenance.codexMarketplaceFiles();
-const actualVersion=JSON.parse(generated.find(f=>f.to==='plugins/pro-flash-orchestrator/.codex-plugin/plugin.json').content).version;
-const pluginPrefix='plugins/pro-flash-orchestrator/';
+const actualVersion=JSON.parse(generated.find(f=>f.to==='plugins/batonhook/.codex-plugin/plugin.json').content).version;
+const pluginPrefix='plugins/batonhook/';
 let passed=0,skipped=0;const failures=[];
 async function test(name,fn){
   if((process.argv.includes('--native-probe')||process.argv.includes('--native-discovery'))&&!name.startsWith('real Codex CLI'))return;
@@ -44,12 +44,12 @@ function payload(version=actualVersion,{stub=false}={}){
 function seedMarketplace(dir,version='0.7.2'){
   const files=payload(version,{stub:true});
   for(const file of files)write(path.join(dir,file.to),file.content);
-  writeJson(path.join(dir,'.pfo-marketplace.json'),{name:'pro-flash-orchestrator',version,files:files.map(f=>f.to)});
+  writeJson(path.join(dir,'.batonhook-marketplace.json'),{name:'batonhook',version,files:files.map(f=>f.to)});
 }
 function setSource(file,source,type,ref){
   const text=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
-  const start=text.indexOf('[marketplaces.pro-flash-local]'),end=start<0?-1:text.indexOf('\n[',start+1);
-  const section='[marketplaces.pro-flash-local]\nsource_type = '+JSON.stringify(type)+'\nsource = '+JSON.stringify(source)+'\n'+(ref?'ref = '+JSON.stringify(ref)+'\n':'');
+  const start=text.indexOf('[marketplaces.batonhook-local]'),end=start<0?-1:text.indexOf('\n[',start+1);
+  const section='[marketplaces.batonhook-local]\nsource_type = '+JSON.stringify(type)+'\nsource = '+JSON.stringify(source)+'\n'+(ref?'ref = '+JSON.stringify(ref)+'\n':'');
   write(file,start<0?text+'\n'+section:text.slice(0,start)+section+(end<0?'':text.slice(end)));
 }
 function setEnabled(file,enabled){
@@ -59,7 +59,7 @@ function setEnabled(file,enabled){
   write(file,start<0?text+'\n'+section:text.slice(0,start)+section+(end<0?'':text.slice(end)));
 }
 function enabledIn(file){
-  return !fs.readFileSync(file,'utf8').match(/\[plugins\."pro-flash-orchestrator@pro-flash-local"\][\s\S]*?enabled\s*=\s*(true|false)/)?.[1]?.includes('false');
+  return !fs.readFileSync(file,'utf8').match(/\[plugins\."batonhook@batonhook-local"\][\s\S]*?enabled\s*=\s*(true|false)/)?.[1]?.includes('false');
 }
 function treeSnapshot(dir){
   const files=new Map();
@@ -71,8 +71,8 @@ function treeSnapshot(dir){
   walk(dir);return files;
 }
 function fixture(name,{installed=true,enabled=true}={}){
-  const base=path.join(temp,name),home=path.join(base,'home'),oldRoot=path.join(home,'local-marketplaces','pro-flash-orchestrator');
-  const gitRoot=path.join(base,'git-snapshot'),controlDir=path.join(home,'plugin-data','pro-flash-orchestrator'),hookFile=path.join(home,'hooks.json');
+  const base=path.join(temp,name),home=path.join(base,'home'),oldRoot=path.join(home,'local-marketplaces','batonhook');
+  const gitRoot=path.join(base,'git-snapshot'),controlDir=path.join(home,'plugin-data','batonhook'),hookFile=path.join(home,'hooks.json');
   seedMarketplace(oldRoot,'0.7.2');seedMarketplace(gitRoot,'0.7.3');
   const configFile=path.join(home,'config.toml');
   write(configFile,'model = "fixture"\n[marketplaces.other]\nsource_type = "local"\nsource = "untouched"\n[plugins."other@other"]\nenabled = false\n');
@@ -89,7 +89,7 @@ function fixture(name,{installed=true,enabled=true}={}){
     commands.push(args);
     if(args.slice(0,2).join(' ')==='plugin list')return JSON.stringify({installed:state.installed?[{
       pluginId:setup.PLUGIN_ID,installed:true,version:state.installed.version,enabled:enabledIn(configFile)}]:[],available:[]});
-    if(args.slice(0,3).join(' ')==='plugin marketplace list')return JSON.stringify({marketplaces:state.root?[{name:'pro-flash-local',root:state.root}]:[]});
+    if(args.slice(0,3).join(' ')==='plugin marketplace list')return JSON.stringify({marketplaces:state.root?[{name:'batonhook-local',root:state.root}]:[]});
     if(args.slice(0,3).join(' ')==='plugin marketplace remove'){state.root=null;return '';}
     if(args.slice(0,3).join(' ')==='plugin marketplace add'){
       const isGit=args[3]===setup.MARKETPLACE_URL;
@@ -97,7 +97,7 @@ function fixture(name,{installed=true,enabled=true}={}){
       if(state.root&&state.root!==wanted)throw new Error('fixture marketplace is already added from a different source');
       state.root=wanted;
       setSource(configFile,args[3],isGit?'git':'local',isGit?args[args.indexOf('--ref')+1]:null);
-      return JSON.stringify({name:'pro-flash-local',root:state.root});
+      return JSON.stringify({name:'batonhook-local',root:state.root});
     }
     if(args.slice(0,2).join(' ')==='plugin add'){
       assert.equal(args[2],setup.PLUGIN_ID);
@@ -123,7 +123,7 @@ function snapshot(f){
 }
 function assertSnapshot(before){for(const [file,content]of before)assert(fs.readFileSync(file).equals(content),'Changed old fixture: '+file);}
 function bridgeCommand(hookFile){
-  return Object.values(JSON.parse(fs.readFileSync(hookFile,'utf8')).hooks).flatMap(groups=>groups.flatMap(group=>group.hooks)).find(h=>h.command?.includes('PFO_NATIVE_BRIDGE'));
+  return Object.values(JSON.parse(fs.readFileSync(hookFile,'utf8')).hooks).flatMap(groups=>groups.flatMap(group=>group.hooks)).find(h=>h.command?.includes('BATONHOOK_NATIVE_BRIDGE'));
 }
 function executeBridge(hook,home,{windows=false}={}){
   const code=windows?hook.commandWindows.match(/^powershell.exe -NoProfile -Command "(.*)"$/s)?.[1]:hook.command.match(/^node -e "(.*)"$/s)?.[1];assert(code);
@@ -138,7 +138,7 @@ function fakePublication(currentVersion=null,{race=false}={}){
     if(args[0]==='ls-remote')return state.version?'1'.repeat(40)+'\trefs/heads/codex-marketplace':'';
     if(args[0]==='fetch'||args[0]==='update-ref')return '';
     if(args[0]==='rev-parse')return args[1].startsWith('refs/pfo-')?'1'.repeat(40):'a'.repeat(40);
-    if(args[0]==='show')return JSON.stringify(args[1].endsWith('marketplace.json')?{name:'pro-flash-local'}:{name:'pro-flash-orchestrator',version:state.version});
+    if(args[0]==='show')return JSON.stringify(args[1].endsWith('marketplace.json')?{name:'batonhook-local'}:{name:'batonhook',version:state.version});
     if(args[0]==='read-tree'){index.clear();return '';}
     if(args[0]==='hash-object'){const hash=crypto.createHash('sha1').update(options.input).digest('hex');blobs.set(hash,Buffer.from(options.input));return hash;}
     if(args[0]==='update-index'){index.set(args[5],blobs.get(args[4]));return '';}
@@ -147,7 +147,7 @@ function fakePublication(currentVersion=null,{race=false}={}){
     if(args[0]==='push'){
       assert(!args.some(a=>a.includes('force')));
       if(race)throw new Error('fixture non-fast-forward rejected');
-      state.version=JSON.parse(index.get('.pfo-release.json')).version;return '';
+      state.version=JSON.parse(index.get('.batonhook-release.json')).version;return '';
     }
     throw new Error('Unexpected publication Git command: '+args.join(' '));
   };
@@ -172,12 +172,12 @@ function mockToolsPrelude(){
     const config=path.join(home,'config.toml'),installedFile=registry+'.installed';
     if(args.slice(0,2).join(' ')==='plugin list'){
       const item=JSON.parse(fs.readFileSync(installedFile,'utf8'));
-      const enabled=fs.readFileSync(config,'utf8').match(/\[plugins\."pro-flash-orchestrator@pro-flash-local"\][\s\S]*?enabled\s*=\s*(true|false)/)?.[1]!=='false';
-      return ok(JSON.stringify({installed:item?[{pluginId:'pro-flash-orchestrator@pro-flash-local',installed:true,version:item.version,enabled}]:[],available:[]}));
+      const enabled=fs.readFileSync(config,'utf8').match(/\[plugins\."batonhook@batonhook-local"\][\s\S]*?enabled\s*=\s*(true|false)/)?.[1]!=='false';
+      return ok(JSON.stringify({installed:item?[{pluginId:'batonhook@batonhook-local',installed:true,version:item.version,enabled}]:[],available:[]}));
     }
     if(args.slice(0,3).join(' ')==='plugin marketplace list'){
       const root=fs.readFileSync(registry,'utf8');
-      return ok(JSON.stringify({marketplaces:root?[{name:'pro-flash-local',root}]:[]}));
+      return ok(JSON.stringify({marketplaces:root?[{name:'batonhook-local',root}]:[]}));
     }
     if(args.slice(0,3).join(' ')==='plugin marketplace remove'){fs.writeFileSync(registry,'');return ok('');}
     if(args.slice(0,3).join(' ')==='plugin marketplace add'){
@@ -186,14 +186,14 @@ function mockToolsPrelude(){
       if(previous&&previous!==root)return {status:1,stdout:'',stderr:'marketplace is already added from a different source'};
       fs.writeFileSync(registry,root);
       const text=fs.readFileSync(config,'utf8');
-      const start=text.indexOf('[marketplaces.pro-flash-local]'),end=text.indexOf('\n[',start+1);
-      const section='[marketplaces.pro-flash-local]\nsource_type = '+JSON.stringify(isGit?'git':'local')+'\nsource = '+JSON.stringify(args[3])+'\n'+(isGit?'ref = "codex-marketplace"\n':'');
+      const start=text.indexOf('[marketplaces.batonhook-local]'),end=text.indexOf('\n[',start+1);
+      const section='[marketplaces.batonhook-local]\nsource_type = '+JSON.stringify(isGit?'git':'local')+'\nsource = '+JSON.stringify(args[3])+'\n'+(isGit?'ref = "codex-marketplace"\n':'');
       fs.writeFileSync(config,text.slice(0,start)+section+(end<0?'':text.slice(end)));return ok('{}');
     }
     if(args.slice(0,2).join(' ')==='plugin add'){
-      const root=fs.readFileSync(registry,'utf8'),manifest=JSON.parse(fs.readFileSync(path.join(root,'plugins/pro-flash-orchestrator/.codex-plugin/plugin.json')));
+      const root=fs.readFileSync(registry,'utf8'),manifest=JSON.parse(fs.readFileSync(path.join(root,'plugins/batonhook/.codex-plugin/plugin.json')));
       fs.writeFileSync(installedFile,JSON.stringify({version:manifest.version}));
-      const text=fs.readFileSync(config,'utf8'),header='[plugins."pro-flash-orchestrator@pro-flash-local"]';
+      const text=fs.readFileSync(config,'utf8'),header='[plugins."batonhook@batonhook-local"]';
       const start=text.indexOf(header),end=start<0?-1:text.indexOf('\n[',start+1),section=header+'\nenabled = true\n';
       fs.writeFileSync(config,start<0?text+'\n'+section:text.slice(0,start)+section+(end<0?'':text.slice(end)));
       return ok('{}');
@@ -247,7 +247,7 @@ await test('real Codex CLI rejects different-source add; transactional remove/ad
   console.log('REAL CLI version '+real(['--version']).trim());
   real(['plugin','marketplace','add',a,'--json']);
   real(['plugin','add',setup.PLUGIN_ID,'--json']);
-  const state=JSON.parse(real(['plugin','list','--marketplace','pro-flash-local','--json']));
+  const state=JSON.parse(real(['plugin','list','--marketplace','batonhook-local','--json']));
   console.log('REAL installed state '+JSON.stringify(state,(key,value)=>{
     if(['description','shortDescription','suggestedPrompts','interface'].includes(key))return undefined;return value;
   }));
@@ -260,7 +260,7 @@ await test('real Codex CLI rejects different-source add; transactional remove/ad
   const cacheManifests=[...cacheBefore].filter(([file])=>file.replaceAll('\\','/').endsWith('/.codex-plugin/plugin.json'));
   assert(cacheManifests.length>0,'Expected an isolated installed plugin cache manifest');
   console.log('REAL cache manifests '+JSON.stringify(cacheManifests.map(([file,contents])=>({path:path.relative(home,file),version:JSON.parse(contents).version}))));
-  real(['plugin','marketplace','remove','pro-flash-local','--json']);
+  real(['plugin','marketplace','remove','batonhook-local','--json']);
   assert(fs.existsSync(path.join(a,'.agents/plugins/marketplace.json')),'remove deleted local origin');
   assertSnapshot(cacheBefore);
   console.log('REAL marketplace remove preserved local origin and '+cacheBefore.size+' plugin files');
@@ -268,17 +268,17 @@ await test('real Codex CLI rejects different-source add; transactional remove/ad
   real(['plugin','marketplace','add',a,'--json']);
   if(process.argv.includes('--native-discovery'))return;
   real(['plugin','add',setup.PLUGIN_ID,'--json']);
-  const configFile=path.join(home,'config.toml'),hookFile=path.join(home,'hooks.json'),controlDir=path.join(home,'plugin-data','pro-flash-orchestrator');
+  const configFile=path.join(home,'config.toml'),hookFile=path.join(home,'hooks.json'),controlDir=path.join(home,'plugin-data','batonhook');
   setEnabled(configFile,false);
   assert.deepEqual(setup.installedPlugin(real(['plugin','list','--json'])),{installed:true,version:'0.7.2',enabled:false});
   writeJson(path.join(controlDir,'config.json'),{workerModel:'gpt-5-mini',custom:'keep'});
   writeJson(path.join(controlDir,'mode.json'),{mode:'off'});
   writeJson(path.join(controlDir,'deployment.json'),{target:a,custom:'keep'});
   setup.connectNativeHooks(path.join(a,pluginPrefix),{hookFile,controlDir});
-  const oldHook=bridgeCommand(hookFile),ownedCache=path.join(home,'plugins/cache/pro-flash-local/pro-flash-orchestrator');
+  const oldHook=bridgeCommand(hookFile),ownedCache=path.join(home,'plugins/cache/batonhook-local/batonhook');
   const oldCache=treeSnapshot(ownedCache),oldOrigin=treeSnapshot(a),oldControls=treeSnapshot(controlDir);
   real(['plugin','marketplace','add',b,'--json'],{expectedStatus:1});
-  const unchanged=JSON.parse(real(['plugin','marketplace','list','--json'])).marketplaces.find(m=>m.name==='pro-flash-local');
+  const unchanged=JSON.parse(real(['plugin','marketplace','list','--json'])).marketplaces.find(m=>m.name==='batonhook-local');
   assert.equal(fs.realpathSync(unchanged.root),fs.realpathSync(a));
   const nativeOptions={source:'local',command:args=>real(args),inspect:async()=>({hooks:[]}),codexDir:home,controlDir,hookFile};
   await assert.rejects(()=>setup.registerMarketplace(b,{...nativeOptions,inspect:async()=>{
@@ -299,7 +299,7 @@ await test('real Codex CLI rejects different-source add; transactional remove/ad
   assert.deepEqual(setup.installedPlugin(real(['plugin','list','--json'])),{installed:true,version:'0.7.3',enabled:false});
   const listed=JSON.parse(real(['plugin','marketplace','list','--json']));
   assert(Array.isArray(listed.marketplaces));
-  const entry=listed.marketplaces.find(m=>m.name==='pro-flash-local');
+  const entry=listed.marketplaces.find(m=>m.name==='batonhook-local');
   assert.equal(fs.realpathSync(entry.root),fs.realpathSync(b));
   setup.connectNativeHooks(path.join(entry.root,pluginPrefix),{hookFile,controlDir});
   const hook=bridgeCommand(hookFile),before=executeBridge(hook,home);
@@ -307,7 +307,7 @@ await test('real Codex CLI rejects different-source add; transactional remove/ad
   if(process.platform==='win32')assert.equal(executeBridge(hook,home,{windows:true}).version,'0.7.3');
   seedMarketplace(b,'0.7.4');
   const after=executeBridge(hook,home);
-  assert.equal(after.version,'0.7.4');assert.equal(after.root,path.join(b,'plugins/pro-flash-orchestrator'));
+  assert.equal(after.version,'0.7.4');assert.equal(after.root,path.join(b,'plugins/batonhook'));
   assert.equal(before.root,after.root);
   if(process.platform==='win32')assert.equal(executeBridge(hook,home,{windows:true}).version,'0.7.4');
   console.log('REAL stable bridge executed '+before.version+' -> '+after.version+' at '+after.root+'; both exit 0');
@@ -321,8 +321,8 @@ await test('Git migration preserves identity and bridges the configured snapshot
   const f=fixture('git-success'),unrelated=JSON.parse(fs.readFileSync(f.hookFile)).hooks.Stop[0].hooks[0];
   const verification=fs.readFileSync(path.join(f.controlDir,'worker-verification.json'));
   const result=await setup.registerMarketplace(f.oldRoot,f.options);
-  assert.equal(result.plugin,setup.PLUGIN_ID);assert.equal(result.marketplace,'pro-flash-local');assert.equal(result.ref,'codex-marketplace');
-  assert.equal(result.target,f.gitRoot);assert.equal(executeBridge(bridgeCommand(f.hookFile),f.home).root,path.join(f.gitRoot,'plugins/pro-flash-orchestrator'));
+  assert.equal(result.plugin,setup.PLUGIN_ID);assert.equal(result.marketplace,'batonhook-local');assert.equal(result.ref,'codex-marketplace');
+  assert.equal(result.target,f.gitRoot);assert.equal(executeBridge(bridgeCommand(f.hookFile),f.home).root,path.join(f.gitRoot,'plugins/batonhook'));
   assert.deepEqual(JSON.parse(fs.readFileSync(f.hookFile)).hooks.Stop[0].hooks[0],unrelated);
   assert(fs.readFileSync(path.join(f.controlDir,'worker-verification.json')).equals(verification));
   assert(f.commands.some(a=>a[3]===setup.MARKETPLACE_URL&&a.includes('--ref')));
@@ -408,15 +408,15 @@ await test('publication validates complete native layout, tag versions and prote
   assert.throws(()=>publication.validateMarketplaceFiles(files,'v0.7.4'),/version differ/);
   assert.throws(()=>publication.validateMarketplaceFiles([...files,files[0]],'v0.7.3'),/Duplicate/);
   assert.throws(()=>publication.validateMarketplaceFiles([...files,{to:'../escape',content:''}],'v0.7.3'),/escaping/);
-  assert.throws(()=>publication.validateMarketplaceFiles(files.filter(f=>f.to!==pluginPrefix+'skills/pfo-setup/SKILL.md'),'v0.7.3'),/Missing/);
+  assert.throws(()=>publication.validateMarketplaceFiles(files.filter(f=>f.to!==pluginPrefix+'skills/baton-setup/SKILL.md'),'v0.7.3'),/Missing/);
   assert(!files.some(f=>/scripts\/(?:update|check-update-worker)\.mjs$/.test(f.to)));
 });
 await test('first stable publication publishes a complete root tree using a simulated Git push',()=>{
   const fake=fakePublication(),result=publication.publishCodexMarketplace({tag:'v0.7.3',release:release('v0.7.3'),files:payload('0.7.3'),push:true,git:fake.git,repository:temp});
   assert.equal(result.firstPublish,true);assert.equal(result.published,true);
   assert(fake.index.has('.agents/plugins/marketplace.json'));assert(fake.index.has(pluginPrefix+'.codex-plugin/plugin.json'));
-  assert(![...fake.index.keys()].some(k=>k.startsWith('pro-flash-orchestrator-codex/')));
-  assert.equal(JSON.parse(fake.index.get('.pfo-release.json')).tag,'v0.7.3');
+  assert(![...fake.index.keys()].some(k=>k.startsWith('batonhook-codex/')));
+  assert.equal(JSON.parse(fake.index.get('.batonhook-release.json')).tag,'v0.7.3');
 });
 await test('equal and older release reruns cannot downgrade the market branch',()=>{
   for(const version of ['0.7.2','0.7.3']){

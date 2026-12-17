@@ -7,10 +7,18 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
+import {
+  BRAND_NAME,
+  PLUGIN_SLUG,
+  LEGACY_PLUGIN_SLUG,
+  GITHUB_REPO,
+  GITHUB_LATEST_API,
+  readBatonEnv,
+} from './env.mjs';
 
-const NAME = 'pro-flash-orchestrator';
-const REPO = `https://github.com/demgkp1/${NAME}`;
-const LATEST_API = `https://api.github.com/repos/demgkp1/${NAME}/releases/latest`;
+const NAME = PLUGIN_SLUG;
+const REPO = GITHUB_REPO;
+const LATEST_API = GITHUB_LATEST_API;
 const SELF = fileURLToPath(import.meta.url);
 const PLUGIN_DIR = path.dirname(path.dirname(SELF));
 const MAX_ZIP = 16 * 1024 * 1024;
@@ -99,7 +107,7 @@ function gitCheckout(target) {
 
 function checkPlatform(target) {
   const segments = target.toLowerCase().split(path.sep);
-  check(!segments.some(s => ['.codex', '.codex-plugin', `${NAME}-codex`].includes(s)) &&
+  check(!segments.some(s => ['.codex', '.codex-plugin', `${NAME}-codex`, `${LEGACY_PLUGIN_SLUG}-codex`].includes(s)) &&
     !CODEX_MARKERS.some(file => safePath(path.join(target, file))), 'Codex installations cannot use the AGY updater');
 }
 
@@ -371,7 +379,7 @@ function refreshUpdateCache(target, record) {
     const state = path.join(target, '.state');
     if (!safePath(state)?.isDirectory()) return;
     const { final } = destination(target, path.join('.state', 'update-check.json'));
-    scratch = fs.mkdtempSync(path.join(state, '.pfo-check-'));
+    scratch = fs.mkdtempSync(path.join(state, '.batonhook-check-'));
     const staged = path.join(scratch, 'update-check.json');
     fs.writeFileSync(staged, JSON.stringify(record, null, 2), { flag: 'wx', mode: 0o600 });
     fs.renameSync(staged, final);
@@ -383,7 +391,7 @@ function refreshUpdateCache(target, record) {
 // rollback. Prepare every new inode and backup before replacing *any* file.
 // rename is deliberately never degraded to a non-atomic copy on Windows.
 function deploy(target, files) {
-  const tx = fs.mkdtempSync(path.join(path.dirname(target), '.pfo-update-'));
+  const tx = fs.mkdtempSync(path.join(path.dirname(target), '.batonhook-update-'));
   const journal = [], created = [], applied = [];
   let keepBackups = false;
   function ensureDir(dir) {
@@ -499,7 +507,7 @@ async function update({ target, zipPath, apiUrl, dryRun, allowGit }, panel) {
   });
 }
 
-export async function runUpdate({ target = PLUGIN_DIR, zipPath = '', apiUrl = process.env.PRO_UPDATE_API_URL || LATEST_API,
+export async function runUpdate({ target = PLUGIN_DIR, zipPath = '', apiUrl = readBatonEnv('UPDATE_API_URL') || LATEST_API,
   dryRun = false, allowGit = false } = {}) {
   return update({ target: path.resolve(target), zipPath, apiUrl, dryRun, allowGit }, false);
 }
@@ -521,7 +529,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let zipPath = '';
   let dryRun = false;
   let allowGit = false;
-  let apiUrl = process.env.PRO_UPDATE_API_URL || LATEST_API;
+  let apiUrl = readBatonEnv('UPDATE_API_URL') || LATEST_API;
 
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--target') {
@@ -557,13 +565,13 @@ Options:
   try {
     const result = await runUpdate({ target, zipPath, apiUrl, dryRun, allowGit });
     if (!result.updated) {
-      console.log(`[pro-flash-orchestrator] Already up to date (current: v${result.currentVersion}, latest: v${result.latestVersion}).`);
+      console.log(`[${BRAND_NAME}] Already up to date (current: v${result.currentVersion}, latest: v${result.latestVersion}).`);
     } else {
       const mode = result.dryRun ? ' (dry-run)' : '';
-      console.log(`[pro-flash-orchestrator] Successfully updated${mode} from v${result.currentVersion} to v${result.latestVersion} (${result.files} files deployed to ${result.target}).`);
+      console.log(`[${BRAND_NAME}] Successfully updated${mode} from v${result.currentVersion} to v${result.latestVersion} (${result.files} files deployed to ${result.target}).`);
     }
   } catch (err) {
-    console.error(`[pro-flash-orchestrator] Update failed: ${err.message}`);
+    console.error(`[${BRAND_NAME}] Update failed: ${err.message}`);
     process.exit(1);
   }
 }

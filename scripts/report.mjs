@@ -2,7 +2,7 @@
 /**
  * report.mjs — summarize real guard decisions and estimated context savings (v0.7.0).
  *
- * Doctor runs tag their entries with ARGON_TEST=1, so this report only shows
+ * Doctor runs tag their entries with BATON_TEST=1 / PRO_TEST=1 / ARGON_TEST=1, so this report only shows
  * production decisions. Use it to tune thresholds with data instead of guesses.
  *
  *   node scripts/report.mjs            # last 7 days
@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME } from './env.mjs';
 import { STATE_DIR, LOG_FILE } from './lib.mjs';
 
 export { STATE_DIR, LOG_FILE };
@@ -366,7 +367,7 @@ export function runCli(args = process.argv) {
     return;
   }
 
-  console.log(`\nPro-Flash 决策报告（最近 ${days} 天，已排除 doctor 自检）\n`);
+  console.log(`\n${BRAND_NAME} 决策报告（最近 ${days} 天，已排除 doctor 自检）\n`);
 
   if (rows.length === 0) {
     console.log('  没有任何真实决策记录。');

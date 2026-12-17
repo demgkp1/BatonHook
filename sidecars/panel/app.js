@@ -242,9 +242,12 @@
   function formatOverrideList() {
     if (!state) return '';
     const { research, self } = state.overrides;
+    const envNames = state.envVarNames || {};
+    const researchSource = text(envNames.researchModel) ? ` (${envNames.researchModel})` : '';
+    const selfSource = text(envNames.selfModel) ? ` (${envNames.selfModel})` : '';
     const items = [
-      research && t('override.roleResearch', { model: research }),
-      self && t('override.roleSelf', { model: self }),
+      research && t('override.roleResearch', { model: research, source: researchSource }),
+      self && t('override.roleSelf', { model: self, source: selfSource }),
     ].filter(Boolean);
     return items.join(lang === 'zh-CN' ? '、' : ', ');
   }
@@ -268,7 +271,8 @@
     } else if (state.settings.model !== 'auto') {
       workerLine = t(EFFECTIVE_MODEL_KEYS[state.settings.model]);
     } else if (text(rt.hydrogenId)) {
-      workerLine = t('effective.hydrogenId', { id: rt.hydrogenId });
+      const envName = text(state.envVarNames?.hydrogenId) ? state.envVarNames.hydrogenId : 'BATON_HYDROGEN_ID';
+      workerLine = t('effective.hydrogenId', { envName, id: rt.hydrogenId });
     } else if (rt.hasHydrogen === true) {
       const worker = t('effective.hydrogenWorker');
       workerLine = text(rt.capabilitySource) ? t('effective.withSource', { worker, source: rt.capabilitySource }) : worker;
@@ -341,7 +345,8 @@
     const desc = t(activeMode === 'lite-full' ? 'orchMode.desc.liteFull' : 'orchMode.desc.coexist');
     if (envMode && isOrchMode(envMode)) {
       const envDesc = t(envMode === 'lite-full' ? 'orchMode.desc.liteFull' : 'orchMode.desc.coexist');
-      write('orchestrator-mode-desc', t('orchMode.desc.envOverride', { mode: envMode, desc: envDesc }));
+      const envName = text(state.envVarNames?.orchestratorMode) ? state.envVarNames.orchestratorMode : 'BATON_ORCHESTRATOR_MODE';
+      write('orchestrator-mode-desc', t('orchMode.desc.envOverride', { envName, mode: envMode, desc: envDesc }));
     } else {
       write('orchestrator-mode-desc', desc);
     }
@@ -461,7 +466,8 @@
     const rt = state.runtime || {};
     const source = text(rt.capabilitySource) ? t('model.desc.source', { source: rt.capabilitySource }) : '';
     if (text(rt.hydrogenId)) {
-      write('model-desc', t('model.desc.autoHydrogenId', { id: rt.hydrogenId }));
+      const envName = text(state.envVarNames?.hydrogenId) ? state.envVarNames.hydrogenId : 'BATON_HYDROGEN_ID';
+      write('model-desc', t('model.desc.autoHydrogenId', { envName, id: rt.hydrogenId }));
     } else if (rt.hasHydrogen === true) {
       write('model-desc', t('model.desc.autoHydrogen', { source }));
     } else if (rt.hasHydrogen === false) {
@@ -479,7 +485,8 @@
     const envTier = text(state.guard?.taskTierOverride) ? state.guard.taskTierOverride : null;
     if (draft.taskTier === 'auto') {
       if (envTier && TIER_DESC_KEYS[envTier]) {
-        write('task-tier-desc', t('taskTier.desc.autoEnv', { tier: envTier, quota: t(TIER_DESC_KEYS[envTier]) }));
+        const envName = text(state.envVarNames?.taskTier) ? state.envVarNames.taskTier : 'BATON_TASK_TIER';
+        write('task-tier-desc', t('taskTier.desc.autoEnv', { envName, tier: envTier, quota: t(TIER_DESC_KEYS[envTier]) }));
       } else {
         write('task-tier-desc', t('taskTier.desc.auto'));
       }
@@ -498,7 +505,8 @@
       const desc = envFanout === 'auto'
         ? t('maxFanout.desc.auto', { cap: state.effectiveFanoutCap ?? 10 })
         : t('maxFanout.desc.fixed', { cap: state.effectiveFanoutCap ?? envFanout });
-      write('max-fanout-desc', t('maxFanout.desc.envOverride', { value: envFanout, desc }));
+      const envName = text(state.envVarNames?.maxFanout) ? state.envVarNames.maxFanout : 'BATON_MAX_FANOUT';
+      write('max-fanout-desc', t('maxFanout.desc.envOverride', { envName, value: envFanout, desc }));
       return;
     }
     if (draft.maxFanout === 'auto') {
@@ -515,9 +523,10 @@
     }
     const modelItems = formatOverrideList();
     const fanoutOverride = text(state.overrides?.maxFanout) ? state.overrides.maxFanout : null;
+    const fanoutSource = text(state.envVarNames?.maxFanout) ? ` (${state.envVarNames.maxFanout})` : '';
     const items = [
       modelItems,
-      fanoutOverride && t('override.maxFanout', { value: fanoutOverride }),
+      fanoutOverride && t('override.maxFanout', { value: fanoutOverride, source: fanoutSource }),
     ].filter(Boolean).join(lang === 'zh-CN' ? '、' : ', ');
     const hasBannerOverrides = items.length > 0;
     const hasTierOverride = text(state.guard?.taskTierOverride);
@@ -758,6 +767,7 @@
         bypassTurn: data.bypassTurn || null,
         lockHealth: data.lockHealth || null,
         telemetry: data.telemetry || null,
+        envVarNames: data.envVarNames || null,
       };
       draft = { ...config.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
       $('connection').hidden = true;
@@ -880,6 +890,7 @@
       const resData = await request('/api/settings', payload);
       const config = readSettings(resData);
       Object.assign(state, config);
+      if (resData.envVarNames) state.envVarNames = { ...(state.envVarNames || {}), ...resData.envVarNames };
       if (isOrchMode(resData.orchestratorMode)) {
         state.orchestratorMode = resData.orchestratorMode;
       }

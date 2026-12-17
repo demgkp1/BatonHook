@@ -21,13 +21,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, PLUGIN_SLUG, readBatonEnv } from './env.mjs';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+process.env.BATON_HARNESS = 'cursor';
 process.env.PRO_HARNESS = 'cursor';
-if (!process.env.PRO_STATE_DIR && !process.env.PLUGIN_DATA) {
-  process.env.PRO_STATE_DIR = path.join(
+const explicitStateDir = readBatonEnv('STATE_DIR', { legacy: ['ARGON_STATE_DIR'] });
+if (!explicitStateDir && !process.env.PLUGIN_DATA) {
+  const cursorStateDir = path.join(
     process.env.CURSOR_HOME || path.join(os.homedir(), '.cursor'),
-    'plugin-data', 'pro-flash-orchestrator');
+    'plugin-data', PLUGIN_SLUG);
+  process.env.BATON_STATE_DIR = cursorStateDir;
+  process.env.PRO_STATE_DIR = cursorStateDir;
+} else if (explicitStateDir) {
+  process.env.BATON_STATE_DIR = explicitStateDir;
+  process.env.PRO_STATE_DIR = explicitStateDir;
 }
 const lib = await import('./lib.mjs');
 
@@ -194,7 +202,7 @@ try {
       const tier = state.taskTier ? ` Tier=${state.taskTier}(${state.tierSource || 'heuristic'}).` : '';
       emit({
         additional_context:
-          `[Pro-Flash Orchestrator Active] Cursor adapter v${version}, capability level L1, mode=${mode}.${tier} ` +
+          `[${BRAND_NAME} Active] Cursor adapter v${version}, capability level L1, mode=${mode}.${tier} ` +
           'Hard guard (hooks): shell command gate, tool-call deny, subagent fan-out cap, oversized-read deny. ' +
           'Rules-only (no runtime interception): dispatch contract text, same-batch file mutex, worker model choice, Audit sampling. ' +
           'Workflow: probe with a research subagent when >=3 files are involved, write <=2 benchmark files yourself, fan out the rest in one batch, then audit by slices.',
@@ -232,7 +240,7 @@ try {
     if (fileKey && consumeCursorToken(convId, 'pendingCursorReads', gen, (item) => item.action === 'read' && item.file === fileKey)) {
       emit({ permission: 'allow' });
     } else {
-      const out = runGuard('guard-read-file.mjs', raw, { PRO_NO_SLICE: '1' });
+      const out = runGuard('guard-read-file.mjs', raw, { BATON_NO_SLICE: '1', PRO_NO_SLICE: '1' });
       if (out.decision === 'deny') {
         emit(denyPermission(out.reason));
       } else {

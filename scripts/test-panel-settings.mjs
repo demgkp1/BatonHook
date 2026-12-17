@@ -66,7 +66,7 @@ function dispatched(type, model, extra, prompt = 'bounded work', env) {
   assert.equal(out.decision, 'allow', JSON.stringify(out));
   assert(!Object.hasOwn(out.overwrite ?? {}, 'TypeName'), 'the dispatch type belongs to the caller');
   const effective = { ...args, ...out.overwrite };
-  assert.match(effective.Prompt, type === 'research' ? /\[PRO-CONTRACT\] 【深度研报契约】/ : /\[PRO-CONTRACT\] 完成后仅回复四列表格/);
+  assert.match(effective.Prompt, type === 'research' ? /\[BATON-CONTRACT\] 【深度研报契约】/ : /\[BATON-CONTRACT\] 完成后仅回复四列表格/);
   assert.deepEqual(Object.keys(effective).sort(), (effective.Model === undefined ? ['Prompt','TypeName'] : ['Model','Prompt','TypeName']));
   return effective.Model;
 }
@@ -174,7 +174,7 @@ test('sidecar and hook share a writable per-user path regardless of PLUGIN_DATA;
   const settings = { model: 'flash_lite' };
   const save = ['--input-type=module', '-e', `import {writePanelSettings} from ${JSON.stringify(src)}; console.log(JSON.stringify(writePanelSettings(${JSON.stringify(settings)})));`];
   const location = (folder) => path.join(folder, 'worker-settings.json');
-  const userData = path.join(home, '.gemini', 'antigravity', 'plugin_data', 'pro-flash-orchestrator');
+  const userData = path.join(home, '.gemini', 'antigravity', 'plugin_data', 'batonhook');
   assert.deepEqual(node(save, undefined, { ...env, PLUGIN_DATA: undefined }), settings);
   assert.deepEqual(JSON.parse(fs.readFileSync(location(userData), 'utf8')), settings);
   const hookData = path.join(tmp, 'hook-only-data');

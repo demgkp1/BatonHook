@@ -509,7 +509,7 @@ test('native /api/state exposes runtime capabilities, updateCheck metadata and s
   writeFileSync(join(stateDir, 'capabilities.json'), JSON.stringify({ hasHydrogen: true, source: 'cli' }));
   writeFileSync(join(stateDir, 'update-check.json'), JSON.stringify({
     latestVersion: '0.9.0',
-    releaseUrl: 'https://github.com/demgkp1/pro-flash-orchestrator/releases/tag/v0.9.0',
+    releaseUrl: 'https://github.com/demgkp1/BatonHook/releases/tag/v0.9.0',
     checkedAt: checkedAtMs,
   }));
 
@@ -542,7 +542,7 @@ test('native /api/state exposes runtime capabilities, updateCheck metadata and s
   assert.deepEqual(first.guard, { mode: 'shadow', lite: true, taskTierOverride: 'L' });
   assert.deepEqual(first.updateCheck, {
     latestVersion: '0.9.0',
-    releaseUrl: 'https://github.com/demgkp1/pro-flash-orchestrator/releases/tag/v0.9.0',
+    releaseUrl: 'https://github.com/demgkp1/BatonHook/releases/tag/v0.9.0',
     checkedAt: new Date(checkedAtMs).toISOString(),
   });
   assert.ok(first.install.reasonCode === null || typeof first.install.reasonCode === 'string');

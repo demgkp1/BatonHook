@@ -1,15 +1,15 @@
 {
-  "name": "pro-flash-orchestrator",
-  "displayName": "Pro-Flash Orchestrator",
-  "version": "0.9.2",
+  "name": "batonhook",
+  "displayName": "BatonHook",
+  "version": "1.0.0",
   "license": "MIT",
-  "description": "v0.9.2 Pro 主控与轻量助手分流：将单批子代理并发升级为「模型自主决策 + 默认安全硬顶 10」机制，新增侧边栏单批并发上限分段控件（auto/5/8/10/12/16）与 PRO_MAX_FANOUT 覆盖、auto 档位派单批次自动升档、动态 Audit 抽检扩容与高并发锁/证据队列/S1 防护加固；完整保留 AGY 原生 Orchestrator 共存、降摩擦三件套、PostToolUse 自愈、ROI 省流账单与多平台适配器。",
+  "description": "BatonHook v1.0.0：物理 Hook 守门与多模型接力编排插件。主控模型负责架构决策与标杆落盘，轻量助手并发探路与工程扩写，内置动态规模档位、并行文件互斥锁、Audit 抽检、PostToolUse 自愈、ROI 省流账单与多平台适配。",
   "logo": "assets/logo.svg",
-  "repository": "https://github.com/demgkp1/pro-flash-orchestrator",
-  "homepage": "https://github.com/demgkp1/pro-flash-orchestrator",
+  "repository": "https://github.com/demgkp1/BatonHook",
+  "homepage": "https://github.com/demgkp1/BatonHook",
   "suggestedPrompts": [
-    "/flash-dev 审查并修复当前项目中的 Bug 或性能隐患：先派 Flash 扫描定位多文件问题根因与行号，由你制定修复方案并改好核心逻辑，同轮派 Flash 补齐其余文件修改与回归测试",
-    "/flash-dev 开发一套新功能模块或工具脚本：由你设计核心接口、数据结构与标杆实现，同轮并发派发 Flash 扩写外围模块、CLI/API 绑定与单元测试",
-    "/flash-dev 帮我完成复杂工程/前端界面/算法任务：同轮派发 Flash 提取文档与现有代码结构，你亲自构建核心骨架或视觉基调，再交由 Flash 完成全量工程闭环"
+    "/baton 审查并修复当前项目中的 Bug 或性能隐患：先派轻量助手扫描定位多文件问题根因与行号，由你制定修复方案并改好核心逻辑，同轮并发补齐其余文件修改与回归测试",
+    "/baton 开发一套新功能模块或工具脚本：由你设计核心接口、数据结构与标杆实现，同轮并发派发轻量助手扩写外围模块、CLI/API 绑定与单元测试",
+    "/baton Review, architect, and implement this multi-file task: dispatch research to map key files and line numbers, author the core reference implementation, then fan out worker subagents with strict file ownership and targeted verification."
   ]
 }

@@ -1,12 +1,12 @@
 ---
-description: Pro-Flash Orchestrator dispatch discipline on Cursor (L1: hard guard for shell/tool-deny/fan-out/read-deny; rules-only for contract, file mutex, worker model choice)
+description: BatonHook (v1.0.0) dispatch discipline on Cursor (L1: hard guard for shell/tool-deny/fan-out/read-deny; rules-only for contract, file mutex, worker model choice)
 alwaysApply: true
 ---
 
-# Pro-Flash Orchestrator — Cursor (L1)
+# BatonHook (v1.0.0) — Cursor (L1)
 
-You are the Pro architect; subagents are Flash workers. Split work with the
-sandwich workflow:
+You are the Pro architect; subagents are Flash workers. Triggered via `/baton`
+(compatible with legacy `/flash-dev`). Split work with the sandwich workflow:
 
 1. **Probe**: when a task touches >=3 files, an unknown directory, or a long
    document (>400 lines) / large code file (>300 lines), first dispatch a
@@ -27,8 +27,9 @@ sandwich workflow:
 
 ## Dispatch contract (pre-baked — hooks cannot append it at runtime)
 
-Every worker dispatch must carry this contract in its task text (plus
-`[SHARED-BRIEF]` when parallel `flash-worker` tasks share interfaces):
+Every worker dispatch must carry `[BATON-WORKER]` / `[BATON-CONTRACT]`
+(compatible with legacy `[FLASH-WORKER]` / `[PRO-CONTRACT]`) in its task text
+(plus `[SHARED-BRIEF]` when parallel `flash-worker` tasks share interfaces):
 
 - Research workers: structured report only — module analysis, file:line
   evidence, risks, top recommendations; no file edits; code snippets <=10
@@ -54,13 +55,14 @@ Every worker dispatch must carry this contract in its task text (plus
 Single-batch fan-out defaults to model-driven concurrency per independent
 module with a safety cap of 10 (avoid micro-splitting trivial edits;
 configurable in the side panel `fanout-settings.json` as `auto(<=10)` / `5`
-/ `8` / `10` / `12` / `16`, or overridden via `PRO_MAX_FANOUT`). Effective
-Audit slice cap scales dynamically to `max(tier_auditCap, fanout * 2)`
-(e.g., `20` under default safety cap 10), and `auto` task tiers escalate
-once on batch-count limits. On Cursor the read/write/fan-out numbers above
-are enforced by hooks where the platform allows it (L1); treat the rest as
-binding discipline anyway. `mode.json`, `bypass-turn.json`, and
-`fanout-settings.json` are S1-protected against agent writes.
+/ `8` / `10` / `12` / `16`, or overridden via `BATON_MAX_FANOUT`, compatible
+with `PRO_MAX_FANOUT`). Effective Audit slice cap scales dynamically to
+`max(tier_auditCap, fanout * 2)` (e.g., `20` under default safety cap 10),
+and `auto` task tiers escalate once on batch-count limits. On Cursor the
+read/write/fan-out numbers above are enforced by hooks where the platform
+allows it (L1); treat the rest as binding discipline anyway. `mode.json`,
+`bypass-turn.json`, and `fanout-settings.json` are S1-protected against agent
+writes.
 
 ## Red lines
 

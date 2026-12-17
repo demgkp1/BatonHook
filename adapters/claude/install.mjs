@@ -1,30 +1,35 @@
 #!/usr/bin/env node
 /**
- * Claude Code L2 adapter installer.
+ * BatonHook Claude Code L2 adapter installer.
  *
  * Merges `hooks/claude-settings-hooks.json` into `~/.claude/settings.json`
  * (or `--settings-path`) idempotently while preserving all third-party hooks,
- * and optionally manages a bounded rule block in `~/.claude/CLAUDE.md`.
+ * upgrades legacy `pro-flash-orchestrator` hooks/rules cleanly, and optionally
+ * manages a bounded rule block in `~/.claude/CLAUDE.md`.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, PLUGIN_SLUG, LEGACY_PLUGIN_SLUG } from '../../scripts/env.mjs';
 
 const ADAPTER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.dirname(path.dirname(ADAPTER_DIR));
 
-export const CLAUDE_MD_START = '<!-- pro-flash-orchestrator:start -->';
-export const CLAUDE_MD_END = '<!-- pro-flash-orchestrator:end -->';
+export const CLAUDE_MD_START = `<!-- ${PLUGIN_SLUG}:start -->`;
+export const CLAUDE_MD_END = `<!-- ${PLUGIN_SLUG}:end -->`;
+export const LEGACY_CLAUDE_MD_START = `<!-- ${LEGACY_PLUGIN_SLUG}:start -->`;
+export const LEGACY_CLAUDE_MD_END = `<!-- ${LEGACY_PLUGIN_SLUG}:end -->`;
 
 const MANAGED_SCRIPT_RE =
   /(?:^|[\\/ "'])(?:[^\s"']*[\\/])?scripts\/(?:session-start|pre-invocation|guard-subagent|guard-write-file|guard-read-file|guard-command|post-tool-use)\.mjs(?=["'\s]|$)/i;
 
 export const CLAUDE_MD_BLOCK = [
   CLAUDE_MD_START,
-  '## Pro-Flash Orchestrator (Claude Code L2)',
+  `## ${BRAND_NAME} (Claude Code L2)`,
   '',
+  '- **Workflow command**: Use `/baton` (legacy `/flash-dev` remains compatible) for orchestrated exploration, benchmark + parallel fan-out, and verification.',
   '- **Role split**: Main agent (Pro) owns architecture, benchmark code (<=2 files), and final audit. Delegate `>=3` file exploration to `Agent`/`Task` (`research` / `Explore`) and peripheral engineering (`>50` lines or `>=2` files) to `Task`/`Agent(model: "haiku")`.',
   '- **Parallel fan-out & `[SHARED-BRIEF]`**: Dispatch independent subagents in one parallel turn with disjoint file sets, and attach `[SHARED-BRIEF]` (locked interface signatures and benchmark line numbers) so workers stay aligned.',
   '- **Single-turn `[DIRECT]` & `[FORCE-PRO]`**: Put `[DIRECT]` in your user prompt for a single-turn read/write quota bypass; only `[FORCE-PRO]` in the user prompt keeps top-tier `opus` subagents.',
@@ -87,7 +92,12 @@ function readJsonObject(filePath) {
 function isManagedCommand(command) {
   if (typeof command !== 'string' || !command.trim()) return false;
   const norm = command.replace(/\\/g, '/');
-  return MANAGED_SCRIPT_RE.test(norm) || norm.toLowerCase().includes('pro-flash-orchestrator/scripts/');
+  const lower = norm.toLowerCase();
+  return (
+    MANAGED_SCRIPT_RE.test(norm)
+    || lower.includes(`${PLUGIN_SLUG}/scripts/`)
+    || lower.includes(`${LEGACY_PLUGIN_SLUG}/scripts/`)
+  );
 }
 
 function renderTemplateCommand(command, pluginDir) {
@@ -177,10 +187,25 @@ export function stripClaudeHooks(existingSettings) {
   return base;
 }
 
+function stripBoundedBlock(existingText, startMarker, endMarker) {
+  let text = String(existingText || '');
+  while (true) {
+    const startIdx = text.indexOf(startMarker);
+    const endIdx = startIdx === -1 ? -1 : text.indexOf(endMarker, startIdx + startMarker.length);
+    if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) break;
+    const before = text.slice(0, startIdx).replace(/\s+$/, '');
+    const after = text.slice(endIdx + endMarker.length).replace(/^(?:[ \t]*\r?\n)+/, '').replace(/\s+$/, '');
+    const joined = before && after ? `${before}\n\n${after}` : (before || after);
+    text = joined ? `${joined}\n` : '';
+  }
+  return text;
+}
+
 export function upsertClaudeMdBlock(existingText = '', block = CLAUDE_MD_BLOCK) {
-  const text = String(existingText || '');
+  // Strip legacy pro-flash-orchestrator rule block first so upgrades never leave duplicate rules.
+  const text = stripBoundedBlock(existingText, LEGACY_CLAUDE_MD_START, LEGACY_CLAUDE_MD_END);
   const startIdx = text.indexOf(CLAUDE_MD_START);
-  const endIdx = text.indexOf(CLAUDE_MD_END);
+  const endIdx = startIdx === -1 ? -1 : text.indexOf(CLAUDE_MD_END, startIdx + CLAUDE_MD_START.length);
   if (startIdx !== -1 && endIdx !== -1 && endIdx >= startIdx) {
     const before = text.slice(0, startIdx);
     const after = text.slice(endIdx + CLAUDE_MD_END.length);
@@ -191,14 +216,8 @@ export function upsertClaudeMdBlock(existingText = '', block = CLAUDE_MD_BLOCK) 
 }
 
 export function removeClaudeMdBlock(existingText = '') {
-  const text = String(existingText || '');
-  const startIdx = text.indexOf(CLAUDE_MD_START);
-  const endIdx = text.indexOf(CLAUDE_MD_END);
-  if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) return text;
-  const before = text.slice(0, startIdx).replace(/[ \t]+$/, '');
-  const after = text.slice(endIdx + CLAUDE_MD_END.length).replace(/^[ \t]*\r?\n/, '');
-  const joined = `${before.replace(/\n{2,}$/, '\n')}${before && after ? '\n' : ''}${after}`.trim();
-  return joined ? `${joined}\n` : '';
+  const withoutLegacy = stripBoundedBlock(existingText, LEGACY_CLAUDE_MD_START, LEGACY_CLAUDE_MD_END);
+  return stripBoundedBlock(withoutLegacy, CLAUDE_MD_START, CLAUDE_MD_END);
 }
 
 export function installClaude({
@@ -237,6 +256,7 @@ export function installClaude({
   }
 
   return {
+    brand: BRAND_NAME,
     platform: 'claude',
     action: 'install',
     pluginDir: resolvedPluginDir,
@@ -284,6 +304,7 @@ export function uninstallClaude({
   }
 
   return {
+    brand: BRAND_NAME,
     platform: 'claude',
     action: 'uninstall',
     settingsPath: resolvedSettings,

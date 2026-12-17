@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Release archive packager for pro-flash-orchestrator.
+ * Release archive packager for BatonHook (batonhook).
  *
  * Ensures the generated `.zip` always contains a single top-level
- * `pro-flash-orchestrator/` folder (never loose files at archive root),
+ * `batonhook/` folder (never loose files at archive root),
  * and verifies every ZIP central directory entry before exiting.
  */
 import { execFileSync } from 'node:child_process';
@@ -13,10 +13,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimeEntries, readProjectFile, renderInstallReadme } from './runtime-files.mjs';
 import { codexMarketplaceFiles } from './codex-maintenance.mjs';
+import { PLUGIN_SLUG } from './env.mjs';
 
 const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.dirname(SCRIPTS_DIR);
-const PREFIX = 'pro-flash-orchestrator/';
+const PREFIX = `${PLUGIN_SLUG}/`;
+const CODEX_PREFIX = `${PLUGIN_SLUG}-codex/`;
+const CODEX_PLUGIN_DIR = `plugins/${PLUGIN_SLUG}/`;
 const SKILL_PACK_FILES = [
   { from: 'skill-pack/SKILL.md', to: 'SKILL.md' },
   { from: 'skill-pack/README.md', to: 'README.md' },
@@ -153,8 +156,8 @@ function packageFromWorktree(outFile, runtimeOptions = null) {
       .split('\0')
       .filter((f) => f && !f.startsWith('.git/') && !f.startsWith('.state/') && !f.startsWith('dist/') && !f.endsWith('.zip')));
 
-  const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pfo-pkg-'));
-  const stageDir = path.join(stageRoot, codexFiles ? 'pro-flash-orchestrator-codex' : 'pro-flash-orchestrator');
+  const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'batonhook-pkg-'));
+  const stageDir = path.join(stageRoot, codexFiles ? `${PLUGIN_SLUG}-codex` : PLUGIN_SLUG);
   try {
     for (const file of relFiles) {
       const rel = codexFiles ? file.to : runtimeOptions ? file.from : file;
@@ -192,7 +195,7 @@ function packageFromWorktree(outFile, runtimeOptions = null) {
     }
   } finally {
     if (path.dirname(path.resolve(stageRoot)) !== path.resolve(os.tmpdir()) ||
-        !path.basename(stageRoot).startsWith('pfo-pkg-')) throw new Error('Invalid package cleanup path');
+        !path.basename(stageRoot).startsWith('batonhook-pkg-')) throw new Error('Invalid package cleanup path');
     fs.rmSync(stageRoot, { recursive: true, force: true });
   }
 }
@@ -200,7 +203,7 @@ function packageFromWorktree(outFile, runtimeOptions = null) {
 export function createReleaseZip(opts) {
   const isRuntime = Boolean(opts.runtime || opts.platform === 'skill-pack');
   const tag = resolveTag(opts.tag, opts);
-  const outFile = opts.outFile || path.join(opts.outDir, 'pro-flash-orchestrator'+(isRuntime&&opts.platform&&opts.platform!=='all'?'-'+opts.platform:'')+'-'+tag+'.zip');
+  const outFile = opts.outFile || path.join(opts.outDir, PLUGIN_SLUG+(isRuntime&&opts.platform&&opts.platform!=='all'?'-'+opts.platform:'')+'-'+tag+'.zip');
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   if (fs.existsSync(outFile)) fs.unlinkSync(outFile);
 
@@ -219,13 +222,19 @@ export function createReleaseZip(opts) {
   const source={worktree:Boolean(opts.worktree),ref:opts.ref || 'HEAD',platform:opts.platform || 'all'};
   const codex=isRuntime&&opts.platform==='codex';
   const skillPack=isRuntime&&opts.platform==='skill-pack';
-  const root=codex?'pro-flash-orchestrator-codex/':PREFIX;
+  const root=codex?CODEX_PREFIX:PREFIX;
   const allowed=isRuntime ? (codex?codexMarketplaceFiles(source):skillPack?SKILL_PACK_FILES:runtimeEntries(source)).map(file=>file.to):null;
   const verifyOpts = codex
-    ? {prefix:root,required:['.agents/plugins/marketplace.json','plugins/pro-flash-orchestrator/plugin.json','plugins/pro-flash-orchestrator/hooks/hooks.json','plugins/pro-flash-orchestrator/scripts/lib.mjs']}
+    ? {prefix:root,required:['.agents/plugins/marketplace.json',`${CODEX_PLUGIN_DIR}plugin.json`,`${CODEX_PLUGIN_DIR}.codex-plugin/plugin.json`,`${CODEX_PLUGIN_DIR}hooks/hooks.json`,`${CODEX_PLUGIN_DIR}scripts/lib.mjs`]}
     : skillPack
       ? {prefix:root,required:['SKILL.md','README.md']}
-      : {};
+      : isRuntime && opts.platform === 'cursor'
+        ? {prefix:root,required:['plugin.json','hooks.json','runtime-files.json','scripts/env.mjs','scripts/lib.mjs','scripts/cursor-hook.mjs','hooks/cursor-hooks.json','skills/baton/SKILL.md','skills/flash-dev/SKILL.md','adapters/cursor/install.mjs','adapters/cursor/doctor.mjs','adapters/cursor/report.mjs','adapters/cursor/rules/batonhook.mdc','adapters/cursor/agents/flash-research.md','adapters/cursor/agents/flash-worker.md']}
+        : isRuntime && opts.platform === 'claude'
+          ? {prefix:root,required:['plugin.json','hooks.json','scripts/env.mjs','scripts/lib.mjs','scripts/post-tool-use.mjs','skills/baton/SKILL.md','skills/flash-dev/SKILL.md','hooks/claude-settings-hooks.json','adapters/claude/install.mjs','adapters/claude/doctor.mjs','adapters/claude/report.mjs','adapters/claude/README.md']}
+          : isRuntime && opts.platform === 'antigravity'
+            ? {prefix:root,required:['plugin.json','hooks.json','scripts/env.mjs','scripts/lib.mjs','skills/baton/SKILL.md','skills/flash-dev/SKILL.md','scripts/update.mjs','scripts/check-update-worker.mjs','sidecars/panel/sidecar.json','sidecars/panel/main.mjs']}
+            : {};
   const entries=verifyZipLayout(outFile,allowed,verifyOpts);
   return { tag, outFile, entryCount: entries.length, root };
 }

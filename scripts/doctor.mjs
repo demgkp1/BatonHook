@@ -6,7 +6,7 @@ if(process.argv.includes('--platform') && process.argv[process.argv.indexOf('--p
   process.exit(process.argv.includes('--verify-worker') && result.status !== 'verified' ? 1 : 0);
 }
 /**
- * Pro-Flash Orchestrator — doctor
+ * BatonHook — doctor
  *
  * Runs every hook with synthetic payloads and asserts the decision shape, so a
  * bad matcher / wrong arg key / broken script is caught before it silently
@@ -39,7 +39,7 @@ try {
 } catch { /* Report the failed probe in the environment check. */ }
 
 function getDoctorTmpDir() {
-  const preferred = path.join(os.tmpdir(), `pro-doctor-${process.pid}`);
+  const preferred = path.join(os.tmpdir(), `baton-doctor-${process.pid}`);
   try {
     fs.mkdirSync(preferred, { recursive: true, mode: 0o700 });
     const probe = path.join(preferred, '.probe');
@@ -55,8 +55,10 @@ function getDoctorTmpDir() {
 const TMP = getDoctorTmpDir();
 const DOCTOR_STATE_DIR = path.join(TMP, 'state');
 fs.mkdirSync(DOCTOR_STATE_DIR, { recursive: true, mode: 0o700 });
+process.env.BATON_STATE_DIR = DOCTOR_STATE_DIR;
 process.env.PRO_STATE_DIR = DOCTOR_STATE_DIR;
 
+const { BRAND_NAME, PLUGIN_SLUG } = await import('./env.mjs');
 const { PLUGIN_VERSION, isSubAgent, logDecision, STATE_DIR, ensureStateDir, isExemptPath, readSession, writeSession } = await import('./lib.mjs');
 const { loadDecisions } = await import('./report.mjs');
 
@@ -84,7 +86,7 @@ function runHook(script, payload, env = {}) {
     cwd: PLUGIN_DIR,
     encoding: 'utf8',
     timeout: 15000,
-    env: { ...process.env, PRO_STATE_DIR: DOCTOR_STATE_DIR, PRO_TEST: '1', ARGON_TEST: '1', ...env },
+    env: { ...process.env, BATON_STATE_DIR: DOCTOR_STATE_DIR, PRO_STATE_DIR: DOCTOR_STATE_DIR, BATON_TEST: '1', PRO_TEST: '1', ARGON_TEST: '1', ...env },
   });
   const raw = (result.stdout || '').trim();
   let json = null;
@@ -123,15 +125,21 @@ function runReport(stateDir, rows, env = {}) {
     rows.map((row) => JSON.stringify({ ts, conv: 'report-fixture', ...row })).join('\n'), 'utf8');
   const result = spawnSync(process.execPath, [path.join(SCRIPT_DIR, 'report.mjs')], {
     cwd: PLUGIN_DIR, encoding: 'utf8', timeout: 15000, windowsHide: true,
-    env: { ...process.env, PRO_STATE_DIR: stateDir, ARGON_STATE_DIR: '', PLUGIN_DATA: '', PRO_HARNESS: 'antigravity', ...env },
+    env: { ...process.env, BATON_STATE_DIR: stateDir, PRO_STATE_DIR: stateDir, ARGON_STATE_DIR: '', PLUGIN_DATA: '', BATON_HARNESS: 'antigravity', PRO_HARNESS: 'antigravity', ...env },
   });
   assert(!result.error && result.status === 0, `report failed: ${result.error?.message || result.stderr}`);
   return result.stdout;
 }
 
 const MUTEX_ENV = {
-  PRO_MODE: 'enforce', PRO_HARNESS: 'antigravity', PRO_TEST: '', ARGON_TEST: '',
-  PRO_NATIVE_ORCHESTRATOR: '', PRO_WORKER_MODEL: '', PRO_RESEARCH_MODEL: '', PRO_SELF_MODEL: '', PRO_HYDROGEN_ID: '',
+  BATON_MODE: 'enforce', PRO_MODE: 'enforce',
+  BATON_HARNESS: 'antigravity', PRO_HARNESS: 'antigravity',
+  BATON_TEST: '', PRO_TEST: '', ARGON_TEST: '',
+  BATON_NATIVE_ORCHESTRATOR: '', PRO_NATIVE_ORCHESTRATOR: '',
+  BATON_WORKER_MODEL: '', PRO_WORKER_MODEL: '',
+  BATON_RESEARCH_MODEL: '', PRO_RESEARCH_MODEL: '',
+  BATON_SELF_MODEL: '', PRO_SELF_MODEL: '',
+  BATON_HYDROGEN_ID: '', PRO_HYDROGEN_ID: '',
 };
 const normFile = (file) => process.platform === 'win32' ? path.normalize(file).toLowerCase() : path.normalize(file);
 const claimsFor = (parentId) => readSession(parentId).batchFileClaims || {};
@@ -147,7 +155,7 @@ function mutexDispatch(parentId, turnId, input, typeName = 'self') {
   }), MUTEX_ENV);
 }
 
-console.log(`\nPro-Flash Orchestrator v${PLUGIN_VERSION} — doctor\n`);
+console.log(`\n${BRAND_NAME} v${PLUGIN_VERSION} — doctor\n`);
 
 /* ------------------------------------------------------------ environment */
 check('诊断：能力快照来自隔离前的宿主环境', () => {
@@ -199,7 +207,7 @@ check('SessionStart：子代理不再被注入 Pro 角色', () => {
 });
 
 check('SessionStart：shadow 模式下 session-start 不注入卡片', () => {
-  const out = runHook('session-start.mjs', basePayload(), { PRO_MODE: 'shadow' });
+  const out = runHook('session-start.mjs', basePayload(), { BATON_MODE: 'shadow', PRO_MODE: 'shadow' });
   assert(!out.injectSteps, `shadow mode must not inject steps, got ${JSON.stringify(out)}`);
 });
 
@@ -217,6 +225,8 @@ check('isSubAgent：真实 transcript（首行 SYSTEM）在无 parentConversatio
     'utf8',
   );
   assert(isSubAgent({ transcriptPath: subTranscript }), 'transcript with SYSTEM source should be recognized as sub-agent');
+  assert(isSubAgent({ lastUserInput: '[BATON-CONTRACT] 帮我实现' }), 'lastUserInput with BATON-CONTRACT should be recognized as sub-agent');
+  assert(isSubAgent({ lastUserInput: '[BATON-WORKER] 帮我修复' }), 'lastUserInput with BATON-WORKER should be recognized as sub-agent');
   assert(isSubAgent({ lastUserInput: '[PRO-CONTRACT] 帮我实现' }), 'lastUserInput with PRO-CONTRACT should be recognized as sub-agent');
   assert(isSubAgent({ lastUserInput: '[ARGON-CONTRACT] 帮我实现' }), 'lastUserInput with ARGON-CONTRACT should be recognized as sub-agent');
   assert(isSubAgent({ lastUserInput: '[FLASH-WORKER] 帮我修复' }), 'lastUserInput with FLASH-WORKER should be recognized as sub-agent');
@@ -282,7 +292,7 @@ check('派单守门：Model="pro" 被降级为 flash', () => {
   const out = runHook('guard-subagent.mjs', dispatch({ TypeName: 'self', Model: 'pro', Prompt: '实现用户模块' }));
   assert(out.decision === 'allow', 'should allow');
   assert(out.overwrite && out.overwrite.Model === 'flash', `expected Model=flash, got ${JSON.stringify(out.overwrite)}`);
-  assert(String(out.overwrite.Prompt).includes('[PRO-CONTRACT]'), 'contract not appended');
+  assert(String(out.overwrite.Prompt).includes('[BATON-CONTRACT]'), 'contract not appended');
 });
 
 check('派单守门：research + inherit → flash + 研究契约', () => {
@@ -339,11 +349,15 @@ check('派单守门：派单 Prompt 自写 [FORCE-PRO] 不授权 pro', () => {
   assert(out.overwrite && out.overwrite.Model === 'flash', `expected flash, got ${JSON.stringify(out.overwrite)}`);
 });
 
-check('派单守门：用户原话含 [FORCE-PRO] 放行', () => {
+check('派单守门：用户原话含 [FORCE-BATON] / [FORCE-PRO] 放行', () => {
   const payload = dispatch({ TypeName: 'self', Model: 'pro', Prompt: '二审架构' });
   payload.lastUserInput = '派个 pro 子代理 [FORCE-PRO] 帮我审';
   const out = runHook('guard-subagent.mjs', payload);
-  assert(!out.overwrite || !out.overwrite.Model, 'user-level force token ignored');
+  assert(!out.overwrite || !out.overwrite.Model, 'user-level FORCE-PRO token ignored');
+  const batonPayload = dispatch({ TypeName: 'self', Model: 'pro', Prompt: '二审架构' });
+  batonPayload.lastUserInput = '派个 pro 子代理 [FORCE-BATON] 帮我审';
+  const batonOut = runHook('guard-subagent.mjs', batonPayload);
+  assert(!batonOut.overwrite || !batonOut.overwrite.Model, 'user-level FORCE-BATON token ignored');
 });
 
 check('派单守门：派单 Prompt 自写 [FORCE-ARGON] 不授权 pro', () => {
@@ -366,7 +380,7 @@ check('派单守门：子代理套娃被 deny', () => {
 });
 
 check('派单守门：shadow 模式下不真的降级', () => {
-  const out = runHook('guard-subagent.mjs', dispatch({ TypeName: 'self', Model: 'pro', Prompt: '实现' }), { PRO_MODE: 'shadow' });
+  const out = runHook('guard-subagent.mjs', dispatch({ TypeName: 'self', Model: 'pro', Prompt: '实现' }), { BATON_MODE: 'shadow', PRO_MODE: 'shadow' });
   assert(out.decision === 'allow' && !out.overwrite, `shadow leaked a rewrite: ${JSON.stringify(out)}`);
 });
 
@@ -374,7 +388,7 @@ check('派单守门：send_message 追加一行契约提醒', () => {
   const payload = basePayload({ toolCall: { name: 'send_message', args: { Recipient: 'conv-1', Message: '继续修一下那个测试' } } });
   const out = runHook('guard-subagent.mjs', payload);
   assert(out.decision === 'allow', 'should allow');
-  assert(out.overwrite && String(out.overwrite.Message).includes('[PRO-CONTRACT]'), `contract not appended: ${JSON.stringify(out)}`);
+  assert(out.overwrite && String(out.overwrite.Message).includes('[BATON-CONTRACT]'), `contract not appended: ${JSON.stringify(out)}`);
 });
 
 check('派单守门：send_message 追加中立契约（不强迫写 artifact）', () => {
@@ -392,13 +406,16 @@ check('派单守门：send_message 给 Recipient: "user" 不追加契约', () =>
   assert(out.decision === 'allow' && !out.overwrite, `expected allow without rewrite, got ${JSON.stringify(out)}`);
 });
 
-check('派单守门：appendContract 自动在开头注入 [FLASH-WORKER] 前缀，确保冷启动 isSubAgent 识别通过', () => {
+check('派单守门：appendContract 自动在开头注入 [BATON-WORKER] 前缀，确保冷启动 isSubAgent 识别通过', () => {
   const payload = dispatch({ TypeName: 'self', Model: 'flash', Prompt: '实现用户模块' });
   const out = runHook('guard-subagent.mjs', payload);
-  assert(out.overwrite && String(out.overwrite.Prompt).startsWith('[FLASH-WORKER]'), `Prompt should start with [FLASH-WORKER], got: ${out.overwrite && out.overwrite.Prompt}`);
+  assert(out.overwrite && String(out.overwrite.Prompt).startsWith('[BATON-WORKER]'), `Prompt should start with [BATON-WORKER], got: ${out.overwrite && out.overwrite.Prompt}`);
   const notYetTranscript = path.join(TMP, 'not-yet.jsonl');
   const subVerdict = isSubAgent({ transcriptPath: notYetTranscript, lastUserInput: out.overwrite.Prompt });
   assert(subVerdict === true, 'isSubAgent should return true for cold start prompt');
+  const legacyPrompt = `[FLASH-WORKER] 实现\n\n[PRO-CONTRACT] 已附带 [BATON-PARENT:${payload.conversationId}]`;
+  const legacyOut = runHook('guard-subagent.mjs', dispatch({ TypeName: 'self', Model: 'flash', Prompt: legacyPrompt }));
+  assert(!legacyOut.overwrite || !legacyOut.overwrite.Prompt, 'legacy FLASH-WORKER + PRO-CONTRACT should remain recognized');
 });
 
 check('派单守门：define_subagent 自动在 SystemPrompt 注入契约与前缀', () => {
@@ -415,8 +432,8 @@ check('派单守门：define_subagent 自动在 SystemPrompt 注入契约与前�
   const out = runHook('guard-subagent.mjs', payload);
   assert(out.decision === 'allow', 'should allow define_subagent');
   assert(out.overwrite && out.overwrite.SystemPrompt, 'should overwrite SystemPrompt');
-  assert(out.overwrite.SystemPrompt.startsWith('[FLASH-WORKER]'), 'SystemPrompt should start with [FLASH-WORKER]');
-  assert(out.overwrite.SystemPrompt.includes('[PRO-CONTRACT]'), 'SystemPrompt should contain [PRO-CONTRACT]');
+  assert(out.overwrite.SystemPrompt.startsWith('[BATON-WORKER]'), 'SystemPrompt should start with [BATON-WORKER]');
+  assert(out.overwrite.SystemPrompt.includes('[BATON-CONTRACT]'), 'SystemPrompt should contain [BATON-CONTRACT]');
 });
 
 check('派单守门：artifactDirectoryPath 缺失时回退到绝对路径 brain/<convId> 而非相对路径', () => {
@@ -844,26 +861,26 @@ check('决策复盘：无生产记录时仍显示零省流面板', () => {
   assert(text.includes('0.0 KB（约 0 Tokens'), 'empty report did not show zero savings');
 });
 
-check('决策复盘：PRO_STATE_DIR 优先于 PLUGIN_DATA 与 Codex 默认目录', () => {
+check('决策复盘：BATON_STATE_DIR / PRO_STATE_DIR 优先于 PLUGIN_DATA 与 Codex 默认目录', () => {
   const text = runReport(path.join(TMP, 'report-pro-state'), [
     { hook: 'guard-command', action: 'deny', command: 'pro-state-selected' },
-  ], { PLUGIN_DATA: path.join(TMP, 'unused-plugin-data'), PRO_HARNESS: 'codex', CODEX_HOME: path.join(TMP, 'unused-codex-home') });
-  assert(text.includes('pro-state-selected'), 'report ignored PRO_STATE_DIR');
+  ], { PLUGIN_DATA: path.join(TMP, 'unused-plugin-data'), BATON_HARNESS: 'codex', PRO_HARNESS: 'codex', CODEX_HOME: path.join(TMP, 'unused-codex-home') });
+  assert(text.includes('pro-state-selected'), 'report ignored BATON_STATE_DIR/PRO_STATE_DIR');
 });
 
 check('决策复盘：PLUGIN_DATA 覆盖 Codex 默认状态目录', () => {
   const stateDir = path.join(TMP, 'report-plugin-data');
   const text = runReport(stateDir, [{ hook: 'guard-command', action: 'deny', command: 'plugin-data-selected' }], {
-    PRO_STATE_DIR: '', PLUGIN_DATA: stateDir, PRO_HARNESS: 'codex', CODEX_HOME: path.join(TMP, 'unused-codex-home'),
+    BATON_STATE_DIR: '', PRO_STATE_DIR: '', PLUGIN_DATA: stateDir, BATON_HARNESS: 'codex', PRO_HARNESS: 'codex', CODEX_HOME: path.join(TMP, 'unused-codex-home'),
   });
   assert(text.includes('plugin-data-selected'), 'report ignored PLUGIN_DATA');
 });
 
 check('决策复盘：Codex 默认从 CODEX_HOME/plugin-data 读取生产日志', () => {
   const codexHome = path.join(TMP, 'report-codex-home');
-  const text = runReport(path.join(codexHome, 'plugin-data', 'pro-flash-orchestrator'), [
+  const text = runReport(path.join(codexHome, 'plugin-data', PLUGIN_SLUG), [
     { hook: 'guard-command', action: 'deny', command: 'codex-state-selected' },
-  ], { PRO_STATE_DIR: '', PLUGIN_DATA: '', PRO_HARNESS: 'codex', CODEX_HOME: codexHome });
+  ], { BATON_STATE_DIR: '', PRO_STATE_DIR: '', PLUGIN_DATA: '', BATON_HARNESS: 'codex', PRO_HARNESS: 'codex', CODEX_HOME: codexHome });
   assert(text.includes('codex-state-selected'), 'report did not use the Codex state directory');
 });
 
@@ -956,7 +973,7 @@ check('子代理互斥：多文件补丁冲突时不留下部分认领', () => {
     hook_event_name: 'PreToolUse', session_id: parentId, conversationId: 'pfo-mutex-patch-other',
     parentConversationId: parentId, cwd: TMP, model: 'gpt-5',
     tool_name: 'apply_patch', tool_input: { patch },
-  }, { ...MUTEX_ENV, PRO_HARNESS: 'codex' });
+  }, { ...MUTEX_ENV, BATON_HARNESS: 'codex', PRO_HARNESS: 'codex' });
   assert(out.hookSpecificOutput?.permissionDecision === 'deny', 'conflicting patch was allowed');
   const claims = claimsFor(parentId);
   assert(Object.keys(claims).length === 1 && claims[normFile(locked)] === 'pfo-mutex-patch-owner', 'conflicting patch changed claims');
@@ -972,7 +989,7 @@ check('子代理互斥：多文件补丁全部无冲突时一次认领全部目�
     hook_event_name: 'PreToolUse', session_id: parentId, conversationId: childId,
     parentConversationId: parentId, cwd: TMP, model: 'gpt-5',
     tool_name: 'apply_patch', tool_input: { patch },
-  }, { ...MUTEX_ENV, PRO_HARNESS: 'codex' });
+  }, { ...MUTEX_ENV, BATON_HARNESS: 'codex', PRO_HARNESS: 'codex' });
   assert(!out.hookSpecificOutput, 'disjoint multi-file child patch was denied');
   assert(files.every((file) => claimsFor(parentId)[normFile(file)] === childId), 'allowed patch missed a target claim');
 });
@@ -1013,7 +1030,7 @@ check('子代理互斥：shadow 记录冲突且保留原认领', () => {
   const owner = 'pfo-mutex-shadow-owner';
   const file = path.join(TMP, 'mutex-shadow.js');
   assert(subWrite(owner, file, { parentConversationId: parentId }).decision === 'allow', 'owner denied');
-  assert(subWrite('pfo-mutex-shadow-other', file, { parentConversationId: parentId }, { PRO_MODE: 'shadow' }).decision === 'allow', 'shadow changed behavior');
+  assert(subWrite('pfo-mutex-shadow-other', file, { parentConversationId: parentId }, { BATON_MODE: 'shadow', PRO_MODE: 'shadow' }).decision === 'allow', 'shadow changed behavior');
   assert(claimsFor(parentId)[normFile(file)] === owner, 'shadow conflict changed the owner');
   const rows = fs.readFileSync(path.join(DOCTOR_STATE_DIR, 'decisions.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
   assert(rows.some((row) => row.path === file && row.action === 'would-deny' && row.reason?.includes('并发互斥守门')), 'shadow conflict was not logged');
@@ -1093,7 +1110,7 @@ check('子代理互斥：两个真实并发进程对同一文件只能有一个�
   ].join('\n');
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', program], {
     cwd: PLUGIN_DIR, encoding: 'utf8', timeout: 15000, windowsHide: true,
-    env: { ...process.env, ...MUTEX_ENV, PRO_STATE_DIR: DOCTOR_STATE_DIR },
+    env: { ...process.env, ...MUTEX_ENV, BATON_STATE_DIR: DOCTOR_STATE_DIR, PRO_STATE_DIR: DOCTOR_STATE_DIR },
   });
   assert(!result.error && result.status === 0, 'concurrent fixture failed: ' + (result.error?.message || result.stderr));
   const outputs = JSON.parse(result.stdout);
@@ -1393,7 +1410,7 @@ check('跨平台协议：Claude Code Write 第 3 个非豁免文件拦截', () =
   const f2 = path.join(TMP, 'claude-w2.js');
   const f3 = path.join(TMP, 'claude-w3.js');
   const claudeSessionId = 'claude-write-isolated-session';
-  const claudeEnv = { PRO_STATE_DIR: claudeStateDir, PRO_TEST: '', ARGON_TEST: '' };
+  const claudeEnv = { BATON_STATE_DIR: claudeStateDir, PRO_STATE_DIR: claudeStateDir, BATON_TEST: '', PRO_TEST: '', ARGON_TEST: '' };
 
   const payloadFor = (filePath) => ({
     hook_event_name: 'PreToolUse',
@@ -1428,8 +1445,8 @@ check('跨平台协议：Claude Code Task (model: opus) 重写为 haiku 并注�
   assert(out.hookSpecificOutput.permissionDecision === 'allow', `expected allow, got ${out.hookSpecificOutput.permissionDecision}`);
   assert(out.hookSpecificOutput.updatedInput, 'expected updatedInput');
   assert(out.hookSpecificOutput.updatedInput.model === 'haiku', `expected haiku, got ${out.hookSpecificOutput.updatedInput.model}`);
-  assert(out.hookSpecificOutput.updatedInput.prompt.includes('[FLASH-WORKER]'), 'prompt should include [FLASH-WORKER]');
-  assert(out.hookSpecificOutput.updatedInput.prompt.includes('[PRO-CONTRACT]'), 'prompt should include [PRO-CONTRACT]');
+  assert(out.hookSpecificOutput.updatedInput.prompt.includes('[BATON-WORKER]'), 'prompt should include [BATON-WORKER]');
+  assert(out.hookSpecificOutput.updatedInput.prompt.includes('[BATON-CONTRACT]'), 'prompt should include [BATON-CONTRACT]');
   assert(out.suppressOutput === undefined, 'top-level should not contain suppressOutput');
   assert(out.hookSpecificOutput.suppressOutput === undefined, 'hookSpecificOutput should not contain suppressOutput');
 });
@@ -1475,7 +1492,7 @@ check('跨平台协议：Codex CLI SessionStart 与 spawn_agent 重写', () => {
   const outStart = runHook('session-start.mjs', startPayload);
   assert(outStart.hookSpecificOutput, `expected hookSpecificOutput for SessionStart, got ${JSON.stringify(outStart)}`);
   assert(outStart.hookSpecificOutput.hookEventName === 'SessionStart', `expected SessionStart, got ${outStart.hookSpecificOutput.hookEventName}`);
-  assert(outStart.hookSpecificOutput.additionalContext && outStart.hookSpecificOutput.additionalContext.includes('Pro-Flash Orchestrator Active'), 'expected Pro-Flash Orchestrator Active in additionalContext');
+  assert(outStart.hookSpecificOutput.additionalContext && outStart.hookSpecificOutput.additionalContext.includes('BatonHook Active'), 'expected BatonHook Active in additionalContext');
   assert(outStart.suppressOutput === undefined, 'SessionStart top-level should not contain suppressOutput');
   assert(outStart.hookSpecificOutput.suppressOutput === undefined, 'SessionStart hookSpecificOutput should not contain suppressOutput');
 
@@ -1492,7 +1509,7 @@ check('跨平台协议：Codex CLI SessionStart 与 spawn_agent 重写', () => {
   assert(outSpawn.hookSpecificOutput.permissionDecision === 'allow', `expected allow, got ${outSpawn.hookSpecificOutput.permissionDecision}`);
   assert(outSpawn.hookSpecificOutput.updatedInput, 'expected updatedInput in spawn_agent');
   assert(outSpawn.hookSpecificOutput.updatedInput.model === 'gpt-5-mini', `expected gpt-5-mini, got ${outSpawn.hookSpecificOutput.updatedInput.model}`);
-  assert(outSpawn.hookSpecificOutput.updatedInput.prompt.includes('[PRO-CONTRACT]'), 'spawn_agent prompt should include [PRO-CONTRACT]');
+  assert(outSpawn.hookSpecificOutput.updatedInput.prompt.includes('[BATON-CONTRACT]'), 'spawn_agent prompt should include [BATON-CONTRACT]');
   assert(outSpawn.suppressOutput === undefined, 'spawn_agent top-level should not contain suppressOutput');
   assert(outSpawn.hookSpecificOutput.suppressOutput === undefined, 'spawn_agent hookSpecificOutput should not contain suppressOutput');
 });
@@ -1500,7 +1517,7 @@ check('跨平台协议：Codex CLI SessionStart 与 spawn_agent 重写', () => {
 check('跨平台协议：Claude Code Prompt 会话回填 [FORCE-PRO] 保留 opus', () => {
   const claudeForceDir = path.join(TMP, 'claude-force-pro-state');
   fs.mkdirSync(claudeForceDir, { recursive: true, mode: 0o700 });
-  const claudeEnv = { PRO_STATE_DIR: claudeForceDir, PRO_TEST: '', ARGON_TEST: '' };
+  const claudeEnv = { BATON_STATE_DIR: claudeForceDir, PRO_STATE_DIR: claudeForceDir, BATON_TEST: '', PRO_TEST: '', ARGON_TEST: '' };
   const sessionId = 'claude-force-pro-session';
 
   const promptPayload = {
@@ -1522,7 +1539,7 @@ check('跨平台协议：Claude Code Prompt 会话回填 [FORCE-PRO] 保留 opus
   assert(out.hookSpecificOutput.permissionDecision === 'allow', `expected allow, got ${out.hookSpecificOutput.permissionDecision}`);
   assert(out.hookSpecificOutput.updatedInput, 'expected updatedInput');
   assert(out.hookSpecificOutput.updatedInput.model === 'opus', `expected model === opus (not downgraded to haiku), got ${out.hookSpecificOutput.updatedInput.model}`);
-  assert(out.hookSpecificOutput.updatedInput.prompt.includes('[PRO-CONTRACT]'), 'expected updatedInput.prompt to include [PRO-CONTRACT]');
+  assert(out.hookSpecificOutput.updatedInput.prompt.includes('[BATON-CONTRACT]'), 'expected updatedInput.prompt to include [BATON-CONTRACT]');
   assert(out.suppressOutput === undefined, 'top-level should not contain suppressOutput');
   assert(out.hookSpecificOutput.suppressOutput === undefined, 'hookSpecificOutput should not contain suppressOutput');
 });
@@ -1530,7 +1547,7 @@ check('跨平台协议：Claude Code Prompt 会话回填 [FORCE-PRO] 保留 opus
 check('跨平台协议：Claude Code 共享 session_id 子代理隔离与 artifactDir 独立报告路径', () => {
   const claudeSubDir = path.join(TMP, 'claude-sub-state');
   fs.mkdirSync(claudeSubDir, { recursive: true, mode: 0o700 });
-  const claudeSubEnv = { PRO_STATE_DIR: claudeSubDir, PRO_TEST: '', ARGON_TEST: '' };
+  const claudeSubEnv = { BATON_STATE_DIR: claudeSubDir, PRO_STATE_DIR: claudeSubDir, BATON_TEST: '', PRO_TEST: '', ARGON_TEST: '' };
   const sessionId = 'claude-sub-shared-session';
 
   const subPayload = {

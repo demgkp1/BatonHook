@@ -34,12 +34,12 @@ function fencedBlock(text, marker) {
 }
 
 test('frontmatter declares the generic skill identity', () => {
-  assert.match(pack, /^---\nname: pro-flash-orchestrator\n/);
+  assert.match(pack, /^---\nname: batonhook\n/);
   assert.match(pack, /description:/);
 });
 
 test('dispatch templates are byte-identical to the canonical SKILL.md', () => {
-  for (const marker of ['[FLASH-WORKER] 调研：', '[FLASH-WORKER] 严格基于标杆实现']) {
+  for (const marker of ['[BATON-WORKER] 调研：', '[BATON-WORKER] 严格基于标杆实现']) {
     assert.equal(fencedBlock(pack, marker), fencedBlock(canonical, marker), marker);
   }
 });

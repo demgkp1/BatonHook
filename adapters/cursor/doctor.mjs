@@ -1,17 +1,25 @@
 #!/usr/bin/env node
-/** Cursor adapter self-check (L1). Mirrors the install/doctor/report shape of the Codex adapter. */
+/** BatonHook Cursor adapter self-check (L1). Mirrors the install/doctor/report shape of the Codex adapter. */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME, LEGACY_PLUGIN_SLUG, PLUGIN_SLUG, readBatonEnv } from '../../scripts/env.mjs';
 
 const ADAPTER_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.dirname(path.dirname(ADAPTER_DIR));
+process.env.BATON_HARNESS = 'cursor';
 process.env.PRO_HARNESS = 'cursor';
-if (!process.env.PRO_STATE_DIR && !process.env.PLUGIN_DATA) {
-  process.env.PRO_STATE_DIR = path.join(
+const explicitStateDir = readBatonEnv('STATE_DIR', { legacy: ['ARGON_STATE_DIR'] });
+if (!explicitStateDir && !process.env.PLUGIN_DATA) {
+  const cursorStateDir = path.join(
     process.env.CURSOR_HOME || path.join(os.homedir(), '.cursor'),
-    'plugin-data', 'pro-flash-orchestrator');
+    'plugin-data', PLUGIN_SLUG);
+  process.env.BATON_STATE_DIR = cursorStateDir;
+  process.env.PRO_STATE_DIR = cursorStateDir;
+} else if (explicitStateDir) {
+  process.env.BATON_STATE_DIR = explicitStateDir;
+  process.env.PRO_STATE_DIR = explicitStateDir;
 }
 const lib = await import('../../scripts/lib.mjs');
 const { cursorHome } = await import('./install.mjs');
@@ -70,7 +78,8 @@ check(
   registeredTargetsExist,
   hooksRegistered ? (missingTargets[0] || registeredPaths[0]) : hooksFile
 );
-check('rules installed', fs.existsSync(path.join(home, 'rules', 'pro-flash-orchestrator.mdc')));
+check('rules installed', fs.existsSync(path.join(home, 'rules', `${PLUGIN_SLUG}.mdc`)));
+check('legacy rule removed', !fs.existsSync(path.join(home, 'rules', `${LEGACY_PLUGIN_SLUG}.mdc`)));
 check('subagent definitions installed',
   fs.existsSync(path.join(home, 'agents', 'flash-research.md')) &&
   fs.existsSync(path.join(home, 'agents', 'flash-worker.md')));
@@ -83,7 +92,7 @@ try {
 
 const failed = checks.filter((entry) => !entry.ok);
 console.log(JSON.stringify({
-  platform: 'cursor', level: 'L1', version: lib.PLUGIN_VERSION,
+  brand: BRAND_NAME, platform: 'cursor', level: 'L1', version: lib.PLUGIN_VERSION,
   status: failed.length === 0 ? 'ok' : 'incomplete', checks,
 }, null, 2));
 if (failed.length > 0) process.exitCode = 1;

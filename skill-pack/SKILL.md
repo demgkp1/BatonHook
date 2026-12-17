@@ -1,7 +1,7 @@
 ---
-name: pro-flash-orchestrator
+name: batonhook
 description: >-
-  Pro-Flash Orchestrator workflow for any Agent Skills host (GitHub Copilot,
+  BatonHook workflow for any Agent Skills host (GitHub Copilot,
   Cursor, Claude Code, Codex and other agents without the native hook
   runtime). Use whenever a task involves reading >=3 files, exploring an
   unfamiliar codebase, multi-file debugging/fixes, code review, refactoring,
@@ -10,10 +10,10 @@ description: >-
   subagents while the main model keeps decisions and benchmark code.
 ---
 
-# Pro-Flash Orchestrator — Generic Skill Pack (L0, rules mode)
+# BatonHook — Generic Skill Pack (L0, rules mode)
 
 > **Capability level L0 — read this first.** This pack is for hosts WITHOUT
-> the Pro-Flash hook runtime. Nothing here can intercept or block a tool
+> the BatonHook hook runtime. Nothing here can intercept or block a tool
 > call: every quota and red line below is a **soft constraint** executed by
 > model discipline only. Never describe this mode as "guarding",
 > "intercepting" or "enforcing". Platforms with the native runtime
@@ -22,9 +22,9 @@ description: >-
 
 ## 1. Roles
 
-- **Pro (you, the main model)**: architecture, decisions, benchmark code,
+- **Lead architect (you, the main model)**: architecture, decisions, benchmark code,
   final audit. You do not bulk-read or bulk-write.
-- **Flash workers (subagents)**: exploration (`research`) and bounded
+- **Lightweight workers (subagents)**: exploration (`research`) and bounded
   implementation (`self`). Workers never dispatch further subagents.
 
 ## 2. Sandwich workflow
@@ -33,7 +33,7 @@ description: >-
    (>400 lines) or large code (>300 lines) → dispatch a research worker
    first for a structured summary with file:line evidence. Never slice-read
    many files yourself.
-2. **Benchmark (Pro writes)**: personally write the core interface / data
+2. **Benchmark (lead writes)**: personally write the core interface / data
    structure / algorithm benchmark files (per-tier cap below), then stop
    writing peripheral files yourself.
 3. **Fan-out (`self`)**: in ONE turn, dispatch the remaining files to
@@ -62,7 +62,7 @@ Pick the tier from the task size (or the user's `[SCALE=S|M|L|XL]` marker):
 Single-batch fan-out is model-driven per independent module with a default
 safety cap of 10 (avoid micro-splitting trivial edits; full hook runtimes
 allow panel overrides via `fanout-settings.json` as `auto(<=10)` or
-`5`/`8`/`10`/`12`/`16`, or `PRO_MAX_FANOUT`, and dynamically scale the
+`5`/`8`/`10`/`12`/`16`, or `BATON_MAX_FANOUT` / `PRO_MAX_FANOUT`, and dynamically scale the
 audit slice cap to `max(tier_auditCap, fanout * 2)` while escalating
 `auto` tiers once on batch-count limits). Benchmark discipline never widens
 with tier; L/XL gain volume through multiple batches, not bigger batches.
@@ -80,15 +80,15 @@ section listing locked shared types/exports and benchmark line ranges.
 Research dispatch:
 
 ```text
-[FLASH-WORKER] 调研：<路径/目录/代码库/日志>
+[BATON-WORKER] 调研：<路径/目录/代码库/日志>
 提取功能清单、关键行号、根因与受影响文件列表，直接在消息中返回，严禁粘贴长源码。
 ```
 
 Implementation dispatch:
 
 ```text
-[FLASH-WORKER] 严格基于标杆实现（禁止再派单）：
-1. 必读标杆：<Pro 写入的核心文件绝对路径>
+[BATON-WORKER] 严格基于标杆实现（禁止再派单）：
+1. 必读标杆：<主控写入的核心文件绝对路径>
 2. 专属修改（互斥红线）：<目标文件路径与实现要求>
 3. 局部自测：仅运行单模块测试 <npm test path/to/test>，报错自行闭环。
 ```
@@ -100,7 +100,7 @@ Implementation dispatch:
   Full analysis goes to a file/artifact; never paste >10 lines of code.
   Self-tests must really run and report real results; two consecutive
   failures or a conflict with `[SHARED-BRIEF]` / interface assumptions →
-  stop retrying immediately and escalate to Pro using `[ESCALATE]`:
+  stop retrying immediately and escalate to the lead using `[ESCALATE]`:
   `blocker | failing command | last 20 lines of error | modified files | suggested adjustment`.
 - **Research**: structured deep report — module analysis, file:line
   evidence for every conclusion, core risks/bottlenecks, top
@@ -110,7 +110,7 @@ Implementation dispatch:
 ## 6. Red lines
 
 - No worker dispatch with a top-tier/pro model unless the user's own
-  message contains `[FORCE-PRO]`.
+  message contains `[FORCE-BATON]` / `[FORCE-PRO]`.
 - No nested dispatch: workers never spawn workers.
 - No polling worker status after dispatch; end the turn and wait.
 - No full builds or full regression suites inside workers — focused,

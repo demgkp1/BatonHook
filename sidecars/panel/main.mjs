@@ -5,6 +5,13 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  BRAND_NAME,
+  GITHUB_REPO,
+  PLUGIN_SLUG,
+  readBatonEnv,
+  readBatonEnvMeta,
+} from '../../scripts/env.mjs';
+import {
   CAPABILITIES_FILE,
   DEFAULT_FANOUT_SAFETY_CAP,
   FANOUT_PANEL_CHOICES,
@@ -169,7 +176,8 @@ async function readJsonObject(file) {
 async function readRuntimeInfo(preview) {
   if (preview) return { hasHydrogen: true, capabilitySource: 'preview', hydrogenId: null };
   const data = await readJsonObject(CAPABILITIES_FILE);
-  const rawHydrogenId = typeof process.env.PRO_HYDROGEN_ID === 'string' ? process.env.PRO_HYDROGEN_ID.trim() : '';
+  const hydrogenMeta = readBatonEnvMeta('HYDROGEN_ID');
+  const rawHydrogenId = typeof hydrogenMeta.value === 'string' ? hydrogenMeta.value.trim() : '';
   const source = typeof data?.source === 'string' && data.source.trim()
     ? data.source.trim()
     : (typeof data?.capabilitySource === 'string' && data.capabilitySource.trim() ? data.capabilitySource.trim() : null);
@@ -200,16 +208,18 @@ function resolveOrchestratorInfo(preview, runtimeStatus, orchestratorMode) {
   if (preview) {
     return { active: false, source: null, model: null, policy: orchestratorMode };
   }
-  const envActive = process.env.PRO_NATIVE_ORCHESTRATOR === '1';
+  const nativeOrchMeta = readBatonEnvMeta('NATIVE_ORCHESTRATOR');
+  const envActive = String(nativeOrchMeta.value || '').trim() === '1';
   const rtOrch = runtimeStatus?.orchestrator && typeof runtimeStatus.orchestrator === 'object'
     ? runtimeStatus.orchestrator
     : null;
   const active = envActive || Boolean(rtOrch?.active);
   const source = typeof rtOrch?.source === 'string' && rtOrch.source.trim()
     ? rtOrch.source.trim()
-    : (envActive ? 'env' : null);
+    : (envActive ? (nativeOrchMeta.name || 'env') : null);
   const model = typeof rtOrch?.model === 'string' && rtOrch.model.trim() ? rtOrch.model.trim() : null;
-  const envMode = String(process.env.PRO_ORCHESTRATOR_MODE || '').trim().toLowerCase();
+  const orchModeMeta = readBatonEnvMeta('ORCHESTRATOR_MODE');
+  const envMode = String(orchModeMeta.value || '').trim().toLowerCase();
   const policy = ORCHESTRATOR_MODE_CHOICES.includes(envMode)
     ? envMode
     : (ORCHESTRATOR_MODE_CHOICES.includes(rtOrch?.policy) ? rtOrch.policy : orchestratorMode);
@@ -225,12 +235,49 @@ function resolveOrchestratorInfo(preview, runtimeStatus, orchestratorMode) {
 
 function readGuardInfo(preview, orchestrator) {
   if (preview) return { mode: 'enforce', lite: false, taskTierOverride: null };
-  const rawEnvTier = String(process.env.PRO_TASK_TIER || '').trim().toUpperCase();
+  const nativeOrchMeta = readBatonEnvMeta('NATIVE_ORCHESTRATOR');
+  const taskTierMeta = readBatonEnvMeta('TASK_TIER');
+  const rawEnvTier = String(taskTierMeta.value || '').trim().toUpperCase();
   return {
     mode: currentMode(),
-    lite: process.env.PRO_NATIVE_ORCHESTRATOR === '1' || Boolean(orchestrator?.active),
+    lite: String(nativeOrchMeta.value || '').trim() === '1' || Boolean(orchestrator?.active),
     taskTierOverride: TIER_ORDER.includes(rawEnvTier) ? rawEnvTier : null,
   };
+}
+
+function collectActiveEnvVarNames({ preview, runtime, overrides, fanoutInfo, orchestratorModeEnvOverride, guard, orchestrator }) {
+  if (preview) return {};
+  const entries = {};
+  if (runtime?.hydrogenId) {
+    const meta = readBatonEnvMeta('HYDROGEN_ID');
+    if (meta.name) entries.hydrogenId = meta.name;
+  }
+  if (orchestrator?.active) {
+    const meta = readBatonEnvMeta('NATIVE_ORCHESTRATOR');
+    if (String(meta.value || '').trim() === '1' && meta.name) entries.nativeOrchestrator = meta.name;
+  }
+  if (orchestratorModeEnvOverride) {
+    const meta = readBatonEnvMeta('ORCHESTRATOR_MODE');
+    if (meta.name) entries.orchestratorMode = meta.name;
+  }
+  if (guard?.taskTierOverride) {
+    const meta = readBatonEnvMeta('TASK_TIER');
+    if (meta.name) entries.taskTier = meta.name;
+  }
+  if (fanoutInfo?.source === 'env') {
+    const meta = readBatonEnvMeta('MAX_FANOUT');
+    if (meta.name) entries.maxFanout = meta.name;
+  }
+  const workerMeta = readBatonEnvMeta('WORKER_MODEL');
+  if (overrides?.research) {
+    const researchMeta = readBatonEnvMeta('RESEARCH_MODEL');
+    entries.researchModel = researchMeta.name || workerMeta.name || null;
+  }
+  if (overrides?.self) {
+    const selfMeta = readBatonEnvMeta('SELF_MODEL');
+    entries.selfModel = selfMeta.name || workerMeta.name || null;
+  }
+  return Object.fromEntries(Object.entries(entries).filter(([, name]) => typeof name === 'string' && name.length > 0));
 }
 
 function checkCaller(req, { preview, api, authenticated }) {
@@ -325,7 +372,17 @@ function panelHandler({ preview, uiToken, actions }) {
   async function inspect() {
     const raw = await resolvedActions.inspectPanelInstall(); // local manifest only
     const install = { ...raw, reasonCode: raw.reasonCode ?? (raw.canUpdate ? null : 'UPDATE_UNSUPPORTED') };
-    return preview ? { ...install, canUpdate: false, reasonCode: 'PREVIEW_MODE', reason: '浏览器预览不更新真实插件。' } : install;
+    if (!preview) return install;
+    const previewTarget = typeof install.target === 'string' && install.target.trim()
+      ? install.target
+      : `~/.gemini/antigravity/plugins/${PLUGIN_SLUG}`;
+    return {
+      ...install,
+      target: previewTarget,
+      canUpdate: false,
+      reasonCode: 'PREVIEW_MODE',
+      reason: `浏览器预览不更新真实 ${BRAND_NAME} 插件。`,
+    };
   }
   return async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -385,8 +442,20 @@ function panelHandler({ preview, uiToken, actions }) {
         const orchestratorMode = preview
           ? previewOrchestratorMode
           : safeSync(() => resolvedActions.readOrchestratorModeSetting(), 'coexist');
-        const orchestratorModeEnvOverride = preview ? null : (process.env.PRO_ORCHESTRATOR_MODE || null);
+        const orchModeMeta = preview ? { value: undefined, name: null } : readBatonEnvMeta('ORCHESTRATOR_MODE');
+        const rawOrchModeEnv = typeof orchModeMeta.value === 'string' ? orchModeMeta.value.trim().toLowerCase() : '';
+        const orchestratorModeEnvOverride = !preview && ORCHESTRATOR_MODE_CHOICES.includes(rawOrchModeEnv) ? rawOrchModeEnv : null;
         const orchestrator = resolveOrchestratorInfo(preview, runtimeStatus, orchestratorMode);
+        const guard = readGuardInfo(preview, orchestrator);
+        const envVarNames = collectActiveEnvVarNames({
+          preview,
+          runtime,
+          overrides: resolvedOverrides,
+          fanoutInfo,
+          orchestratorModeEnvOverride,
+          guard,
+          orchestrator,
+        });
         const routeFallback = preview
           ? null
           : (runtimeStatus?.routeFallback && typeof runtimeStatus.routeFallback === 'object' ? runtimeStatus.routeFallback : null);
@@ -411,7 +480,7 @@ function panelHandler({ preview, uiToken, actions }) {
           fanoutSource: fanoutInfo.source,
           install,
           runtime,
-          guard: readGuardInfo(preview, orchestrator),
+          guard,
           updateCheck,
           orchestratorMode,
           orchestratorModeChoices: ORCHESTRATOR_MODE_CHOICES,
@@ -421,6 +490,7 @@ function panelHandler({ preview, uiToken, actions }) {
           bypassTurn,
           lockHealth,
           telemetry,
+          ...(Object.keys(envVarNames).length > 0 ? { envVarNames } : {}),
           csrfToken,
         });
         return;
@@ -477,17 +547,24 @@ function panelHandler({ preview, uiToken, actions }) {
             : { cap: Number.parseInt(previewMaxFanout, 10), mode: 'fixed', source: 'panel', raw: previewMaxFanout })
           : safeSync(() => resolvedActions.resolveFanoutCap(), { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'auto', raw: 'auto' });
         const rawOverrides = await resolvedActions.panelModelOverrides();
+        const resolvedOverrides = {
+          ...rawOverrides,
+          maxFanout: !preview && fanoutInfo?.source === 'env' ? fanoutInfo.raw : null,
+        };
+        const envVarNames = collectActiveEnvVarNames({
+          preview,
+          overrides: resolvedOverrides,
+          fanoutInfo,
+        });
         const responseBody = {
           ok: true,
           settings,
-          overrides: {
-            ...rawOverrides,
-            maxFanout: !preview && fanoutInfo?.source === 'env' ? fanoutInfo.raw : null,
-          },
+          overrides: resolvedOverrides,
           maxFanout: normalizeMaxFanout(fanoutSetting?.maxFanout) ?? 'auto',
           effectiveFanoutCap: fanoutInfo.cap,
           fanoutMode: fanoutInfo.mode,
           fanoutSource: fanoutInfo.source,
+          ...(Object.keys(envVarNames).length > 0 ? { envVarNames } : {}),
         };
         if (hasOrchMode) responseBody.orchestratorMode = savedOrchestratorMode;
         json(res, 200, responseBody);
@@ -547,7 +624,7 @@ function panelHandler({ preview, uiToken, actions }) {
         return;
       }
       exactKeys(data, ['csrfToken']);
-      if (preview) reject(403, 'UPDATE_UNSUPPORTED', '浏览器预览不更新真实插件。');
+      if (preview) reject(403, 'UPDATE_UNSUPPORTED', `浏览器预览不更新真实 ${BRAND_NAME} 插件。`);
       if (updating) reject(409, 'UPDATE_IN_PROGRESS', '更新正在进行，请勿重复提交。');
       updating = true;
       try {
@@ -612,7 +689,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       if (!options.preview && process.platform === 'win32') process.chdir(tmpdir());
       const server = await startPanel(options);
       const addr = `${LOOPBACK}:${server.address().port}`;
-      console.log(options.preview ? `[preview] http://${addr}/ (in-memory settings; updates disabled)` : `[sidecar] listening on ${addr}`);
+      console.log(options.preview ? `[preview] http://${addr}/ (${BRAND_NAME} in-memory settings; updates disabled; ${GITHUB_REPO})` : `[sidecar] listening on ${addr} (${BRAND_NAME})`);
       const stop = () => { server.close(); server.closeIdleConnections?.(); };
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);

@@ -12,6 +12,7 @@
  */
 import os from 'node:os';
 import path from 'node:path';
+import { BRAND_NAME, readBatonEnv } from './env.mjs';
 import {
   ALLOW,
   STATE_DIR,
@@ -42,11 +43,12 @@ import {
   writeSession,
 } from './lib.mjs';
 
-const CONTRACT_MARKER = '[PRO-CONTRACT]';
-const LEGACY_CONTRACT_MARKER = '[ARGON-CONTRACT]';
-const WORKER_PREFIX = '[FLASH-WORKER]';
-const PREFIX_PATTERN = /^\s*\[(?:FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/;
-const FORCE_PATTERN = /\[(?:FORCE-PRO|FORCE-ARGON|ALLOW-PRO)\]/i;
+const CONTRACT_MARKER = '[BATON-CONTRACT]';
+const LEGACY_CONTRACT_MARKERS = ['[PRO-CONTRACT]', '[ARGON-CONTRACT]'];
+const WORKER_PREFIX = '[BATON-WORKER]';
+const PREFIX_PATTERN = /^\s*\[(?:BATON-WORKER|BATON-CONTRACT|FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/;
+const FORCE_PATTERN = /\[(?:FORCE-BATON|FORCE-PRO|FORCE-ARGON|ALLOW-PRO)\]/i;
+const PARENT_TAG_RE = /\[(?:BATON|PRO)-PARENT:[a-zA-Z0-9._:-]+\]/g;
 const INVOKE = 'invoke_subagent';
 const DEFINE = 'define_subagent';
 const SEND = 'send_message';
@@ -81,7 +83,7 @@ function artifactDir(payload) {
 function contractFor(typeName, payload, isMulti = false) {
   const dir = artifactDir(payload).replace(/[\\/]+$/, '');
   const parent = String(payload?.conversationId || '');
-  const link = /^[a-zA-Z0-9._:-]+$/.test(parent) && parent !== 'unknown' ? ` [PRO-PARENT:${parent}]` : '';
+  const link = /^[a-zA-Z0-9._:-]+$/.test(parent) && parent !== 'unknown' ? ` [BATON-PARENT:${parent}]` : '';
   if (typeName === 'research') {
     if (isMulti) {
       return `${CONTRACT_MARKER} 【并发调研契约】本轮存在多代理并发调研，为避免洪泛主会话上下文，请仅输出高密度精要矩阵与索引：1. 核心结论速查；2. 关键文件与行号证据（file:line）；3. 核心风险隐患；4. Top 优化建议。严禁回贴大段无关源码（单段 ≤10 行）。因 research 属于只读探路代理，禁止尝试写文件，全部精要结论直接在消息中输出（如需完整归档由主控或写权限代理汇总落盘）。${link}`;
@@ -99,14 +101,18 @@ function contractFor(typeName, payload, isMulti = false) {
   );
 }
 
+function hasContractMarker(text) {
+  return text.includes(CONTRACT_MARKER) || LEGACY_CONTRACT_MARKERS.some((marker) => text.includes(marker));
+}
+
 function appendContract(text, contract) {
   let base = String(text || '').replace(/\s+$/, '');
-  const hasContract = base.includes(CONTRACT_MARKER) || base.includes(LEGACY_CONTRACT_MARKER);
+  const hasContract = hasContractMarker(base);
   const hasPrefix = PREFIX_PATTERN.test(base);
-  const parentLink = contract.match(/\[PRO-PARENT:[a-zA-Z0-9._:-]+\]/)?.[0];
-  const links = base.match(/\[PRO-PARENT:[a-zA-Z0-9._:-]+\]/g) || [];
+  const parentLink = contract.match(/\[BATON-PARENT:[a-zA-Z0-9._:-]+\]/)?.[0];
+  const links = base.match(PARENT_TAG_RE) || [];
   const linked = links.length === 1 && links[0] === parentLink;
-  if (parentLink && !linked) base = base.replace(/\[PRO-PARENT:[a-zA-Z0-9._:-]+\]/g, '').trimEnd();
+  if (parentLink && !linked) base = base.replace(PARENT_TAG_RE, '').trimEnd();
   if (hasContract && hasPrefix) {
     return parentLink && !linked ? `${base}\n${parentLink}` : null;
   }
@@ -149,7 +155,7 @@ function decide() {
   /* 1. recursion ------------------------------------------------------- */
   if (sub && (tool === INVOKE || tool === DEFINE)) {
     const reason =
-      '【递归守门】子代理不得再派发子代理。请直接执行任务并按 [PRO-CONTRACT] 回报，将需要拆分的子任务建议写入汇报表格（或后续拆分建议）中。';
+      `【递归守门】子代理不得再派发子代理。请直接执行任务并按 ${CONTRACT_MARKER} 回报，将需要拆分的子任务建议写入汇报表格（或后续拆分建议）中。`;
     logDecision({ hook: 'guard-subagent', tool, action: mode === 'enforce' ? 'deny' : 'would-deny', mode, reason });
     return mode === 'enforce' ? { decision: 'deny', reason } : ALLOW;
   }
@@ -161,7 +167,7 @@ function decide() {
   if (!sub) {
     if (tool === INVOKE) {
       const convId = String((payload && payload.conversationId) || '');
-      const isDoctor = convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(process.env.PRO_TEST || process.env.ARGON_TEST);
+      const isDoctor = convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(readBatonEnv('TEST', { legacy: ['ARGON_TEST'] }));
       const typeName = clean(args.TypeName).toLowerCase();
       let quotaDeny = false;
       let denyReason = '';
@@ -192,7 +198,7 @@ function decide() {
         if (!isDoctor && batchCount >= fanoutCap) {
           const fanoutSourceLabel = fanoutInfo.mode === 'auto'
             ? '模型自主安全硬顶'
-            : (fanoutInfo.source === 'env' ? '环境变量 PRO_MAX_FANOUT' : '面板固定上限');
+            : (fanoutInfo.source === 'env' ? '环境变量 BATON_MAX_FANOUT / PRO_MAX_FANOUT' : '面板固定上限');
           quotaDeny = true;
           denyReason =
             `【并发守门拦截】单轮并发派发 Subagent 数量已达上限 (${fanoutCap}个，来源：${fanoutSourceLabel})。请先按独立模块合并细碎任务，或在侧边栏面板将「单批并发上限」调高（最高 16）；若仍需分批，请立即结束当前回复轮次（不要再调用工具），静默等待系统异步唤醒与子代理消息通知，待当前批次完成汇报后再继续派发，避免上下文泄洪与文件冲突。`;
@@ -397,7 +403,7 @@ function decide() {
     const key = typeof args.Message === 'string' ? 'Message' : typeof args.message === 'string' ? 'message' : null;
     if (!key) return ALLOW;
     const message = String(args[key]);
-    if (message.includes(CONTRACT_MARKER) || message.includes(LEGACY_CONTRACT_MARKER)) return ALLOW;
+    if (hasContractMarker(message)) return ALLOW;
     const reminder = `${CONTRACT_MARKER} 保持紧凑回报（禁止大段粘贴源码）：工程实现按四列表格回报，调研任务直接回复结构化要点。`;
     logDecision({ hook: 'guard-subagent', tool, action: 'contract', mode, key, recipient });
     return { decision: 'allow', overwrite: { [key]: `${message.replace(/\s+$/, '')}\n\n${reminder}` } };
@@ -411,6 +417,6 @@ try {
 } catch (error) {
   const errAdapter = adapterFor(getHarness() !== 'antigravity' ? getHarness() : detectHarness());
   output(errAdapter.failClosedOnError && currentMode() === 'enforce'
-    ? { decision: 'deny', reason: `${errAdapter.id} guard failed safely: ` + String(error.message || error).slice(0, 160) }
+    ? { decision: 'deny', reason: `${BRAND_NAME} (${errAdapter.id}) guard failed safely: ` + String(error.message || error).slice(0, 160) }
     : ALLOW);
 }

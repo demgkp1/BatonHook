@@ -22,7 +22,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   const root=path.dirname(fileURLToPath(import.meta.url)),options=parseInstallArgs(process.argv.slice(2));
   if(options.dryRun)console.log(JSON.stringify({target:root,...options,action:options.uninstall?'uninstall':'register'},null,2));
   else {
-    const {registerMarketplace,unregisterMarketplace}=await import('./plugins/pro-flash-orchestrator/scripts/codex-setup.mjs');
+    const {registerMarketplace,unregisterMarketplace}=await import('./plugins/batonhook/scripts/codex-setup.mjs');
     console.log(JSON.stringify(await (options.uninstall?unregisterMarketplace(root):registerMarketplace(root,options)),null,2));
   }
 }

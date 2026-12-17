@@ -1,5 +1,5 @@
 {
-  "description": "Pro-Flash Orchestrator native Codex guards.",
+  "description": "BatonHook native Codex guards.",
   "hooks": {
     "SessionStart": [
       {
@@ -9,7 +9,7 @@
             "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "commandWindows": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "timeout": 20,
-            "statusMessage": "Pro-Flash policy",
+            "statusMessage": "BatonHook policy",
             "additionalContextLimit": 1500
           }
         ]
@@ -23,7 +23,7 @@
             "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "commandWindows": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "timeout": 20,
-            "statusMessage": "Pro-Flash policy"
+            "statusMessage": "BatonHook policy"
           }
         ]
       }
@@ -36,7 +36,7 @@
             "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "commandWindows": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "timeout": 20,
-            "statusMessage": "Pro-Flash policy"
+            "statusMessage": "BatonHook policy"
           }
         ]
       }
@@ -49,7 +49,7 @@
             "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "commandWindows": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "timeout": 20,
-            "statusMessage": "Pro-Flash policy",
+            "statusMessage": "BatonHook policy",
             "additionalContextLimit": 1500
           }
         ]
@@ -63,7 +63,7 @@
             "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "commandWindows": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "timeout": 20,
-            "statusMessage": "Pro-Flash policy"
+            "statusMessage": "BatonHook policy"
           }
         ]
       }
@@ -76,7 +76,7 @@
             "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "commandWindows": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.PLUGIN_ROOT,'scripts/codex-hook.mjs')).href)\"",
             "timeout": 20,
-            "statusMessage": "Pro-Flash policy"
+            "statusMessage": "BatonHook policy"
           }
         ]
       }

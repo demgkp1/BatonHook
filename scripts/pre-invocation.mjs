@@ -14,6 +14,7 @@
  *      with zero permanent trajectory growth.
  */
 import fs from 'node:fs';
+import { BRAND_NAME } from './env.mjs';
 import {
   consumeBypassTurn,
   countChangedFiles,
@@ -85,7 +86,7 @@ if (mode === 'off') {
     output(mode === 'enforce'
       ? {
           injectSteps: [{
-            ephemeralMessage: '[Pro-Flash 遇阻提醒] 你的自检命令已连续失败 ≥2 次，请停止盲试，立即按 [ESCALATE] 契约（阻塞点/失败命令/最后20行报错/已改文件/建议方案）交回 Pro 架构师处理。',
+            ephemeralMessage: `[${BRAND_NAME} 遇阻提醒] 你的自检命令已连续失败 ≥2 次，请停止盲试，立即按 [ESCALATE] 契约（阻塞点/失败命令/最后20行报错/已改文件/建议方案）交回 Pro 架构师处理。`,
           }],
           terminationBehavior: '',
         }
@@ -282,7 +283,7 @@ if (mode === 'off') {
           state.directBypassTurn = state.userTurnSequence;
           directActivated = true;
           steps.push({
-            ephemeralMessage: '[Pro-Flash DIRECT] 本轮已启用单轮直通逃生阀，免除主控读写文件数量限制（保留大文件防洪、S1 保护与子代理互斥锁）；下一轮自动恢复护栏。',
+            ephemeralMessage: `[${BRAND_NAME} DIRECT] 本轮已启用单轮直通逃生阀，免除主控读写文件数量限制（保留大文件防洪、S1 保护与子代理互斥锁）；下一轮自动恢复护栏。`,
           });
         }
       }
@@ -321,7 +322,7 @@ if (mode === 'off') {
       const commands = Array.isArray(state.subagentCommands) ? state.subagentCommands : [];
       const hasEvidence = commands.some((entry) => entry.auditBatchId === state.auditBatchId);
       if (!hasEvidence) {
-        steps.push({ ephemeralMessage: '[Pro-Flash 终审提示] 本批子代理尚无命令放行记录，请核实四列表格中的自检命令与实际结果；放行记录本身也不能证明测试通过。终审可使用明确起止行号的 ≤80 行切片抽检。' });
+        steps.push({ ephemeralMessage: `[${BRAND_NAME} 终审提示] 本批子代理尚无命令放行记录，请核实四列表格中的自检命令与实际结果；放行记录本身也不能证明测试通过。终审可使用明确起止行号的 ≤80 行切片抽检。` });
       }
       state.auditReminderBatchId = state.auditBatchId;
     }
@@ -330,7 +331,7 @@ if (mode === 'off') {
       state.routeFallbackWarnedTurn = state.userTurnSequence;
       const failedModel = state.routeFallback.from ? `（原路由 \`${state.routeFallback.from}\`）` : '';
       steps.push({
-        ephemeralMessage: `[Pro-Flash 路由自愈] 当前会话因模型别名报错${failedModel}已自动将 Worker 模型回退为 \`inherit\`（可在侧边栏重置）。`,
+        ephemeralMessage: `[${BRAND_NAME} 路由自愈] 当前会话因模型别名报错${failedModel}已自动将 Worker 模型回退为 \`inherit\`（可在侧边栏重置）。`,
       });
     }
 
@@ -363,10 +364,10 @@ if (mode === 'off') {
       steps.push({
         ephemeralMessage:
           limits && state.taskTier !== 'M'
-            ? `[Pro-Flash 轮次唤醒] 本轮任务规模 ${state.taskTier} 档：可直读最多 ${effReads} 个文件、直改最多 ${effWrites} 个文件；超出配额或复杂任务请派 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}")。派单后静默等待通知。`
+            ? `[${BRAND_NAME} 轮次唤醒] 本轮任务规模 ${state.taskTier} 档：可直读最多 ${effReads} 个文件、直改最多 ${effWrites} 个文件；超出配额或复杂任务请派 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}")。派单后静默等待通知。`
             : relaxed
-              ? `[Pro-Flash 轮次唤醒] Flash 主模型可读最多 6 个文件、直改最多 4 个文件；超出配额或复杂任务请派 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}")。派单后等待通知。`
-              : `[Pro-Flash 轮次唤醒] 凡需读≥3个文件请派 invoke_subagent(TypeName="research", Model="${researcher}")；改≥2个文件或>50行请派 invoke_subagent(TypeName="self", Model="${worker}")。派单后静默等待通知。`,
+              ? `[${BRAND_NAME} 轮次唤醒] Flash 主模型可读最多 6 个文件、直改最多 4 个文件；超出配额或复杂任务请派 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}")。派单后等待通知。`
+              : `[${BRAND_NAME} 轮次唤醒] 凡需读≥3个文件请派 invoke_subagent(TypeName="research", Model="${researcher}")；改≥2个文件或>50行请派 invoke_subagent(TypeName="self", Model="${worker}")。派单后静默等待通知。`,
       });
     } else if (!budgetWarned && !audit && !directBypass && cooled && (writeDrifted || readDrifted || mixedDrifted)) {
       /* ---------------------------------------------------- 2. mid-turn drift */
@@ -374,8 +375,8 @@ if (mode === 'off') {
       state.lastNagInvocation = invocationNum;
       steps.push({
         ephemeralMessage: nativeWriteExempt
-          ? `[Pro-Flash 漂移提醒] 探索期已直读 ${reads} 个文件。请派 invoke_subagent(TypeName="research", Model="${researcher}") 协作提取摘要与行号，派单后静默等待通知。`
-          : `[Pro-Flash 漂移提醒] 已直读 ${reads} 个文件、改写 ${writes} 次文件。请立即派 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}") 协作，派单后静默等待通知。`,
+          ? `[${BRAND_NAME} 漂移提醒] 探索期已直读 ${reads} 个文件。请派 invoke_subagent(TypeName="research", Model="${researcher}") 协作提取摘要与行号，派单后静默等待通知。`
+          : `[${BRAND_NAME} 漂移提醒] 已直读 ${reads} 个文件、改写 ${writes} 次文件。请立即派 invoke_subagent(TypeName="research", Model="${researcher}") / invoke_subagent(TypeName="self", Model="${worker}") 协作，派单后静默等待通知。`,
       });
     }
 
@@ -389,7 +390,7 @@ if (mode === 'off') {
         systemMessage: {
           systemMessage: '',
           renderInfo: {
-            title: 'Pro-Flash 上下文预警',
+            title: `${BRAND_NAME} 上下文预警`,
             titlePrefix: '提醒',
             markdown: `⚠️ **上下文预警**：本会话转录已达 ${mb} MB，后续每轮都会重发这部分。建议在当前功能交付后执行 \`/compact\` 压缩上下文。`,
           },

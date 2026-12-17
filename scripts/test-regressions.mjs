@@ -191,7 +191,7 @@ try {
     const name = 'parent-contract';
     const a = hook('guard-subagent.mjs', dispatch('contract-a'), name).overwrite.Prompt;
     hook('guard-subagent.mjs', dispatch('contract-b'), name);
-    assert(a.includes('[PRO-PARENT:contract-a]'));
+    assert(a.includes('[BATON-PARENT:contract-a]'));
     const payload = base('linked-child', { transcriptPath: '', lastUserInput: a + '\nsender=contract-b is a code example',
       toolCall: { name: 'run_command', args: { CommandLine: 'node local-check.mjs' } } });
     hook('guard-command.mjs', payload, name);
@@ -207,8 +207,8 @@ try {
     assert.equal(repeat.overwrite?.Prompt, undefined, 'generated contracts must remain idempotent');
     const rebased = hook('guard-subagent.mjs', dispatch('contract-b', {
       toolCall: { name: 'invoke_subagent', args: { TypeName: 'self', Model: 'flash', Prompt: a } } }), name).overwrite.Prompt;
-    assert(!rebased.includes('[PRO-PARENT:contract-a]'));
-    assert.equal(rebased.match(/\[PRO-PARENT:[^\]]+\]/g).length, 1);
+    assert(!rebased.includes('[BATON-PARENT:contract-a]'));
+    assert.equal(rebased.match(/\[(?:BATON|PRO)-PARENT:[^\]]+\]/g).length, 1);
     hook('guard-command.mjs', { ...payload, conversationId: 'rebased-child', lastUserInput: rebased }, name);
     assert.equal(state(name, 'rebased-child').parentConversationId, 'contract-b');
   });

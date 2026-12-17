@@ -15,6 +15,12 @@ import {
   PLUGIN_VERSION,
   ensureStateDir,
 } from './lib.mjs';
+import {
+  PLUGIN_SLUG,
+  GITHUB_REPO,
+  GITHUB_LATEST_API,
+  readBatonEnv,
+} from './env.mjs';
 
 const ERROR_CODES = new Set([
   'ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EISDIR', 'ENOSPC', 'EROFS',
@@ -83,7 +89,7 @@ function recordFailure(checkFile, lastAttemptAt, error) {
  * @returns {Promise<{checkedAt: number, currentVersion: string, latestVersion: string, releaseUrl: string, assetUrl: string}>}
  */
 export async function checkLatestRelease({
-  apiUrl = process.env.PRO_UPDATE_API_URL || 'https://api.github.com/repos/demgkp1/pro-flash-orchestrator/releases/latest',
+  apiUrl = readBatonEnv('UPDATE_API_URL') || GITHUB_LATEST_API,
   checkFile = UPDATE_CHECK_FILE,
   currentVersion = PLUGIN_VERSION,
 } = {}) {
@@ -109,7 +115,7 @@ async function checkAndCacheRelease({ apiUrl, checkFile, currentVersion }) {
         '-fsSL',
         '--max-time', '3',
         '-H', 'Accept: application/vnd.github+json',
-        '-H', 'User-Agent: pro-flash-orchestrator-updater',
+        '-H', `User-Agent: ${PLUGIN_SLUG}-updater`,
         apiUrl,
       ], {
         encoding: 'utf8',
@@ -121,7 +127,7 @@ async function checkAndCacheRelease({ apiUrl, checkFile, currentVersion }) {
       const res = await fetch(apiUrl, {
         headers: {
           Accept: 'application/vnd.github+json',
-          'User-Agent': 'pro-flash-orchestrator-updater',
+          'User-Agent': `${PLUGIN_SLUG}-updater`,
         },
         signal: AbortSignal.timeout(3500),
       });
@@ -139,7 +145,7 @@ async function checkAndCacheRelease({ apiUrl, checkFile, currentVersion }) {
   const latestVersion = rawTag.trim().replace(/^v/i, '');
   const releaseUrl = typeof release?.html_url === 'string' && release.html_url.trim()
     ? release.html_url.trim()
-    : 'https://github.com/demgkp1/pro-flash-orchestrator/releases/latest';
+    : `${GITHUB_REPO}/releases/latest`;
 
   let assetUrl = '';
   if (Array.isArray(release?.assets)) {

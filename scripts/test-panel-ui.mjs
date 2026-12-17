@@ -9,7 +9,7 @@ const { chromium } = require('playwright');
 const token = 'ui-smoke-only';
 const currentVersion = '0.8.0', nextVersion = '0.8.1';
 let settings = { model: 'auto', taskTier: 'auto' }, overrides = { research: null, self: 'flash_lite' };
-let install = { kind: 'workspace', target: '/示例工作区/.gemini/plugins/pro-flash-orchestrator', version: currentVersion, canUpdate: true };
+let install = { kind: 'workspace', target: '/示例工作区/.gemini/plugins/batonhook', version: currentVersion, canUpdate: true };
 let saveError = true, updateResult = 'error', updateGate, releaseUpdate;
 const actions = {
   readPanelSettings: () => ({ model: settings.model }),
@@ -56,8 +56,8 @@ try {
   const dirty = () => message('save-state', '未保存');
   const mutations = () => requests.filter(r => r.method() === 'POST');
   await page.goto(`${url(host)}/?token=${token}`); await message('save-state', '已保存');
-  assert.equal(await page.title(), 'Pro-Flash Orchestrator');
-  assert.equal(await page.locator('h1').innerText(), 'Pro-Flash Orchestrator');
+  assert.equal(await page.title(), 'BatonHook');
+  assert.equal(await page.locator('h1').innerText(), 'BatonHook');
   assert.deepEqual(requests.map(r => [r.method(), new URL(r.url()).pathname]), [['GET', '/api/state']]);
   assert.equal(requests[0].headers()['x-sidecar-token'], token);
   const { csrfToken } = await (await requests[0].response()).json();
@@ -139,21 +139,21 @@ try {
 
   await langBtn('en').click();
   await message('save-state', 'Saved');
-  assert.equal(await page.title(), 'Pro-Flash Orchestrator');
-  assert.equal(await page.locator('h1').innerText(), 'Pro-Flash Orchestrator');
+  assert.equal(await page.title(), 'BatonHook');
+  assert.equal(await page.locator('h1').innerText(), 'BatonHook');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
   assert.equal(await langBtn('en').getAttribute('aria-pressed'), 'true');
   assert.equal(await langBtn('zh-CN').getAttribute('aria-pressed'), 'false');
   assert.equal(await $('effective-label').innerText(), 'Effective');
   assert.equal(await $('model-label').innerText(), 'Worker Model');
   assert.match(await $('model-desc').innerText(), /^Auto/);
-  assert.equal(await page.evaluate(() => localStorage.getItem('pfo.panel.lang')), 'en');
+  assert.equal(await page.evaluate(() => localStorage.getItem('baton.panel.lang')), 'en');
   await page.reload(); await message('save-state', 'Saved');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
   assert.equal(await $('effective-label').innerText(), 'Effective');
   await langBtn('zh-CN').click(); await message('save-state', '已保存');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'zh-CN');
-  assert.equal(await page.evaluate(() => localStorage.getItem('pfo.panel.lang')), 'zh-CN');
+  assert.equal(await page.evaluate(() => localStorage.getItem('baton.panel.lang')), 'zh-CN');
   await page.goto(`${url(host)}/?token=${token}&lang=en`); await message('save-state', 'Saved');
   assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
   await page.goto(`${url(host)}/?token=${token}`); await message('save-state', '已保存');

@@ -11,14 +11,15 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { BRAND_NAME } from './env.mjs';
 import { PLUGIN_DIR, PLUGIN_VERSION, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getHarness, isSubAgent, lastUserInput, logDecision, output, pruneStaleSessions, readPayload, readUpdateNotice, resolveFanoutCap, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
 
-const RULES = '[Pro-Flash Orchestrator Active]';
+const RULES = `[${BRAND_NAME} Active]`;
 const DOCTOR = fs.existsSync(path.join(PLUGIN_DIR, 'scripts', 'doctor.mjs'))
   ? 'node scripts/doctor.mjs' : '在维护工程运行 node scripts/doctor.mjs';
 
 const CARD = [
-  `**Pro-Flash Orchestrator v${PLUGIN_VERSION} 已接管本会话**`,
+  `**${BRAND_NAME} v${PLUGIN_VERSION} 已接管本会话**`,
   '',
   '| 守门 | 行为 |',
   '| --- | --- |',
@@ -28,7 +29,7 @@ const CARD = [
   '| 命令守门 | 拦截 `cat` 超大文件与无界 `git log` |',
   '| 漂移与唤醒 | 长会话新轮次瞬态唤醒，去重切片精准告警 |',
   '',
-  `> 关闭：\`PRO_MODE=off\`　试运行：\`PRO_MODE=shadow\`　体检：${DOCTOR}　复盘：\`node scripts/report.mjs\``,
+  `> 关闭：\`BATON_MODE=off\`（兼容 \`PRO_MODE=off\`）　试运行：\`BATON_MODE=shadow\`　体检：${DOCTOR}　复盘：\`node scripts/report.mjs\``,
 ].join('\n');
 
 const payload = readPayload();
@@ -112,7 +113,7 @@ if (mode === 'off') {
     : (mainModelLabel || '当前主会话模型');
   const hasInherit = researcher === 'inherit' || worker === 'inherit';
   const proGate = harness === 'antigravity'
-    ? ' `pro` 须本轮用户原话含 [FORCE-PRO] 或 [FORCE-ARGON]；派单 Prompt 中的标记无效。'
+    ? ' `pro` 须本轮用户原话含 [FORCE-BATON] / [FORCE-PRO]（兼容 [FORCE-ARGON]）；派单 Prompt 中的标记无效。'
     : '';
   const routing = (coexist
     ? `策略：${strategy}；原生 Orchestrator 自主决定子代理模型与多批次派发，Hook 保留探索期 research 卸载与安全护栏。`
@@ -130,7 +131,7 @@ if (mode === 'off') {
   card += `\n\n${routing}\n\n${policyText}`;
   const updateNotice = readUpdateNotice(payload);
   if (updateNotice) {
-    card += `\n\n---\n🔔 **发现新版本 v${updateNotice.latestVersion}**（当前 v${updateNotice.currentVersion}）：终端运行 \`${updateNotice.updateCommand}\` 一键更新精简包，或[前往 Releases 下载覆盖](${updateNotice.releaseUrl})`;
+    card += `\n\n---\n🔔 **${BRAND_NAME} 发现新版本 v${updateNotice.latestVersion}**（当前 v${updateNotice.currentVersion}）：终端运行 \`${updateNotice.updateCommand}\` 一键更新精简包，或[前往 Releases 下载覆盖](${updateNotice.releaseUrl})`;
   }
   logDecision({ hook: 'session-start', action: mode === 'shadow' ? 'shadow-pass' : 'inject', mode, strategy, worker, researcher, native, orchestratorPolicy: orchPolicy });
   if (mode === 'shadow') {
@@ -147,7 +148,7 @@ if (mode === 'off') {
             // whole hook result (verified against language_server 2026-11-06).
             // renderInfo is the supported way to render a card to the user.
             renderInfo: {
-              title: `Pro-Flash Orchestrator v${PLUGIN_VERSION}`,
+              title: `${BRAND_NAME} v${PLUGIN_VERSION}`,
               titlePrefix: coexist ? '共存增强' : native ? '轻量护栏' : relaxed ? '宽松策略' : '已接管',
               markdown: card,
             },

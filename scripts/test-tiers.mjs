@@ -434,7 +434,7 @@ await test('the same input resolves to the same tier on AGY and Cursor', () => {
   }, { CURSOR_HOME: cursorHome, PRO_STATE_DIR: '' });
   assert.equal(out.continue, true);
   const cursorState = JSON.parse(fs.readFileSync(path.join(
-    cursorHome, 'plugin-data', 'pro-flash-orchestrator', 'sessions', 'x-cursor.json'), 'utf8'));
+    cursorHome, 'plugin-data', 'batonhook', 'sessions', 'x-cursor.json'), 'utf8'));
   assert.equal(cursorState.taskTier, 'L');
 });
 

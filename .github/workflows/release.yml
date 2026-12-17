@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (optional, e.g. v0.7.3)'
+        description: 'Release tag (optional, e.g. v1.0.0)'
         required: false
         default: ''
         type: string
@@ -84,11 +84,11 @@ jobs:
 
       - name: Verify platform archive layouts
         run: |
-          ANTIGRAVITY_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'pro-flash-orchestrator-antigravity-v*.zip')
-          CLAUDE_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'pro-flash-orchestrator-claude-v*.zip')
-          CODEX_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'pro-flash-orchestrator-codex-v*.zip')
-          CURSOR_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'pro-flash-orchestrator-cursor-v*.zip')
-          SKILL_PACK_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'pro-flash-orchestrator-skill-pack-v*.zip')
+          ANTIGRAVITY_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'batonhook-antigravity-v*.zip')
+          CLAUDE_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'batonhook-claude-v*.zip')
+          CODEX_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'batonhook-codex-v*.zip')
+          CURSOR_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'batonhook-cursor-v*.zip')
+          SKILL_PACK_ARCHIVE=$(find dist -maxdepth 1 -type f -name 'batonhook-skill-pack-v*.zip')
           test "$(printf '%s\n' "$ANTIGRAVITY_ARCHIVE" | grep -c .)" -eq 1
           test "$(printf '%s\n' "$CLAUDE_ARCHIVE" | grep -c .)" -eq 1
           test "$(printf '%s\n' "$CODEX_ARCHIVE" | grep -c .)" -eq 1
@@ -99,11 +99,11 @@ jobs:
           unzip -l "$CODEX_ARCHIVE"
           unzip -l "$CURSOR_ARCHIVE"
           unzip -l "$SKILL_PACK_ARCHIVE"
-          BAD_ANTIGRAVITY=$(unzip -Z1 "$ANTIGRAVITY_ARCHIVE" | grep -v '^pro-flash-orchestrator/' || true)
-          BAD_CLAUDE=$(unzip -Z1 "$CLAUDE_ARCHIVE" | grep -v '^pro-flash-orchestrator/' || true)
-          BAD_CODEX=$(unzip -Z1 "$CODEX_ARCHIVE" | grep -v '^pro-flash-orchestrator-codex/' || true)
-          BAD_CURSOR=$(unzip -Z1 "$CURSOR_ARCHIVE" | grep -v '^pro-flash-orchestrator/' || true)
-          BAD_SKILL_PACK=$(unzip -Z1 "$SKILL_PACK_ARCHIVE" | grep -v '^pro-flash-orchestrator/' || true)
+          BAD_ANTIGRAVITY=$(unzip -Z1 "$ANTIGRAVITY_ARCHIVE" | grep -v '^batonhook/' || true)
+          BAD_CLAUDE=$(unzip -Z1 "$CLAUDE_ARCHIVE" | grep -v '^batonhook/' || true)
+          BAD_CODEX=$(unzip -Z1 "$CODEX_ARCHIVE" | grep -v '^batonhook-codex/' || true)
+          BAD_CURSOR=$(unzip -Z1 "$CURSOR_ARCHIVE" | grep -v '^batonhook/' || true)
+          BAD_SKILL_PACK=$(unzip -Z1 "$SKILL_PACK_ARCHIVE" | grep -v '^batonhook/' || true)
           if [ -n "$BAD_ANTIGRAVITY" ] || [ -n "$BAD_CLAUDE" ] || [ -n "$BAD_CODEX" ] || [ -n "$BAD_CURSOR" ] || [ -n "$BAD_SKILL_PACK" ]; then
             echo "Error: archive entry escaped its platform root"
             printf '%s\n%s\n%s\n%s\n%s\n' "$BAD_ANTIGRAVITY" "$BAD_CLAUDE" "$BAD_CODEX" "$BAD_CURSOR" "$BAD_SKILL_PACK"
@@ -111,14 +111,17 @@ jobs:
           fi
           CLAUDE_ENTRIES=$(unzip -Z1 "$CLAUDE_ARCHIVE")
           for required in \
-            pro-flash-orchestrator/plugin.json \
-            pro-flash-orchestrator/scripts/lib.mjs \
-            pro-flash-orchestrator/scripts/post-tool-use.mjs \
-            pro-flash-orchestrator/hooks/claude-settings-hooks.json \
-            pro-flash-orchestrator/adapters/claude/install.mjs \
-            pro-flash-orchestrator/adapters/claude/doctor.mjs \
-            pro-flash-orchestrator/adapters/claude/report.mjs \
-            pro-flash-orchestrator/adapters/claude/README.md; do
+            batonhook/plugin.json \
+            batonhook/scripts/env.mjs \
+            batonhook/scripts/lib.mjs \
+            batonhook/scripts/post-tool-use.mjs \
+            batonhook/skills/baton/SKILL.md \
+            batonhook/skills/flash-dev/SKILL.md \
+            batonhook/hooks/claude-settings-hooks.json \
+            batonhook/adapters/claude/install.mjs \
+            batonhook/adapters/claude/doctor.mjs \
+            batonhook/adapters/claude/report.mjs \
+            batonhook/adapters/claude/README.md; do
             if ! printf '%s\n' "$CLAUDE_ENTRIES" | grep -Fxq "$required"; then
               echo "Error: missing required Claude archive entry: $required"
               exit 1
@@ -126,17 +129,20 @@ jobs:
           done
           CURSOR_ENTRIES=$(unzip -Z1 "$CURSOR_ARCHIVE")
           for required in \
-            pro-flash-orchestrator/plugin.json \
-            pro-flash-orchestrator/runtime-files.json \
-            pro-flash-orchestrator/scripts/lib.mjs \
-            pro-flash-orchestrator/scripts/cursor-hook.mjs \
-            pro-flash-orchestrator/hooks/cursor-hooks.json \
-            pro-flash-orchestrator/adapters/cursor/install.mjs \
-            pro-flash-orchestrator/adapters/cursor/doctor.mjs \
-            pro-flash-orchestrator/adapters/cursor/report.mjs \
-            pro-flash-orchestrator/adapters/cursor/rules/pro-flash-orchestrator.mdc \
-            pro-flash-orchestrator/adapters/cursor/agents/flash-research.md \
-            pro-flash-orchestrator/adapters/cursor/agents/flash-worker.md; do
+            batonhook/plugin.json \
+            batonhook/runtime-files.json \
+            batonhook/scripts/env.mjs \
+            batonhook/scripts/lib.mjs \
+            batonhook/scripts/cursor-hook.mjs \
+            batonhook/skills/baton/SKILL.md \
+            batonhook/skills/flash-dev/SKILL.md \
+            batonhook/hooks/cursor-hooks.json \
+            batonhook/adapters/cursor/install.mjs \
+            batonhook/adapters/cursor/doctor.mjs \
+            batonhook/adapters/cursor/report.mjs \
+            batonhook/adapters/cursor/rules/batonhook.mdc \
+            batonhook/adapters/cursor/agents/flash-research.md \
+            batonhook/adapters/cursor/agents/flash-worker.md; do
             if ! printf '%s\n' "$CURSOR_ENTRIES" | grep -Fxq "$required"; then
               echo "Error: missing required Cursor archive entry: $required"
               exit 1
@@ -144,8 +150,8 @@ jobs:
           done
           SKILL_PACK_ENTRIES=$(unzip -Z1 "$SKILL_PACK_ARCHIVE")
           for required in \
-            pro-flash-orchestrator/SKILL.md \
-            pro-flash-orchestrator/README.md; do
+            batonhook/SKILL.md \
+            batonhook/README.md; do
             if ! printf '%s\n' "$SKILL_PACK_ENTRIES" | grep -Fxq "$required"; then
               echo "Error: missing required skill-pack archive entry: $required"
               exit 1
@@ -153,10 +159,10 @@ jobs:
           done
           rm -rf "$RUNNER_TEMP/claude-extract" "$RUNNER_TEMP/claude-home"
           unzip -q "$CLAUDE_ARCHIVE" -d "$RUNNER_TEMP/claude-extract"
-          CLAUDE_HOME="$RUNNER_TEMP/claude-home" node "$RUNNER_TEMP/claude-extract/pro-flash-orchestrator/adapters/claude/install.mjs" --dry-run
+          CLAUDE_HOME="$RUNNER_TEMP/claude-home" node "$RUNNER_TEMP/claude-extract/batonhook/adapters/claude/install.mjs" --dry-run
           rm -rf "$RUNNER_TEMP/cursor-extract" "$RUNNER_TEMP/cursor-home"
           unzip -q "$CURSOR_ARCHIVE" -d "$RUNNER_TEMP/cursor-extract"
-          CURSOR_HOME="$RUNNER_TEMP/cursor-home" node "$RUNNER_TEMP/cursor-extract/pro-flash-orchestrator/adapters/cursor/install.mjs" --dry-run
+          CURSOR_HOME="$RUNNER_TEMP/cursor-home" node "$RUNNER_TEMP/cursor-extract/batonhook/adapters/cursor/install.mjs" --dry-run
           echo "Verified all platform roots; package.mjs already enforced each exact runtime allowlist."
 
       - name: Create or update GitHub Release
@@ -168,12 +174,12 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber
             if [ -f "$NOTES_FILE" ]; then
-              gh release edit "$GITHUB_REF_NAME" --title "pro-flash-orchestrator-$GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
+              gh release edit "$GITHUB_REF_NAME" --title "BatonHook $GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
             fi
           elif [ -f "$NOTES_FILE" ]; then
-            gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "pro-flash-orchestrator-$GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
+            gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "BatonHook $GITHUB_REF_NAME" --notes-file "$NOTES_FILE"
           else
-            gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "pro-flash-orchestrator-$GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "BatonHook $GITHUB_REF_NAME" --generate-notes
           fi
 
       - name: Publish stable Codex Git marketplace
@@ -181,10 +187,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/pfo-codex-release.json"
+          gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease > "$RUNNER_TEMP/batonhook-codex-release.json"
           node scripts/publish-codex-marketplace.mjs \
             --tag "$GITHUB_REF_NAME" \
-            --archive "dist/pro-flash-orchestrator-codex-$GITHUB_REF_NAME.zip" \
-            --release-info "$RUNNER_TEMP/pfo-codex-release.json" \
+            --archive "dist/batonhook-codex-$GITHUB_REF_NAME.zip" \
+            --release-info "$RUNNER_TEMP/batonhook-codex-release.json" \
             --branch codex-marketplace \
             --push
