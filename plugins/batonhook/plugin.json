@@ -1,11 +1,11 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "pro-flash-orchestrator",
-  "version": "0.9.2",
+  "name": "batonhook",
+  "version": "1.0.0",
   "description": "Native Codex model orchestration and lifecycle guards.",
   "license": "MIT",
-  "repository": "https://github.com/demgkp1/pro-flash-orchestrator",
-  "homepage": "https://github.com/demgkp1/pro-flash-orchestrator",
+  "repository": "https://github.com/demgkp1/BatonHook",
+  "homepage": "https://github.com/demgkp1/BatonHook",
   "keywords": [
     "codex",
     "orchestration"

@@ -1,14 +1,14 @@
 {
-  "name": "pro-flash-local",
+  "name": "batonhook-local",
   "interface": {
-    "displayName": "Pro-Flash Orchestrator"
+    "displayName": "BatonHook"
   },
   "plugins": [
     {
-      "name": "pro-flash-orchestrator",
+      "name": "batonhook",
       "source": {
         "source": "local",
-        "path": "./plugins/pro-flash-orchestrator"
+        "path": "./plugins/batonhook"
       },
       "policy": {
         "installation": "AVAILABLE",

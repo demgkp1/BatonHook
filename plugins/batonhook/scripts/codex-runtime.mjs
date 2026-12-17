@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { BRAND_NAME, PLUGIN_SLUG, LEGACY_PLUGIN_SLUG, CODEX_MARKETPLACE_NAME, readBatonEnv } from './env.mjs';
 export const DEFAULT_WORKER = 'gpt-5-mini';
 export function codexHome() { return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex')); }
 export function dataDir() {
-  return path.resolve(process.env.PRO_STATE_DIR || process.env.PLUGIN_DATA || path.join(codexHome(), 'plugin-data', 'pro-flash-orchestrator'));
+  return path.resolve(readBatonEnv('STATE_DIR') || process.env.PLUGIN_DATA || path.join(codexHome(), 'plugin-data', PLUGIN_SLUG));
 }
 export function readJson(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -20,9 +21,12 @@ export function writeJson(file, value) {
   finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
 }
 export function workerConfig(dir = dataDir(), taskType = '') {
-  const control=path.join(codexHome(),'plugin-data','pro-flash-orchestrator');
-  const stored = readJson(path.join(dir, 'config.json')) || readJson(path.join(control,'config.json'), { workerModel: DEFAULT_WORKER, workerReasoningEffort: 'low' });
-  const typeModel = taskType === 'research' ? process.env.PRO_RESEARCH_MODEL : taskType === 'self' ? process.env.PRO_SELF_MODEL : '';
+  const control = path.join(codexHome(), 'plugin-data', PLUGIN_SLUG);
+  const legacyControl = path.join(codexHome(), 'plugin-data', LEGACY_PLUGIN_SLUG);
+  const stored = readJson(path.join(dir, 'config.json'))
+    || readJson(path.join(control, 'config.json'))
+    || readJson(path.join(legacyControl, 'config.json'), { workerModel: DEFAULT_WORKER, workerReasoningEffort: 'low' });
+  const typeModel = taskType === 'research' ? readBatonEnv('RESEARCH_MODEL') : taskType === 'self' ? readBatonEnv('SELF_MODEL') : '';
   const cfg = { ...stored, ...(typeModel ? { workerModel: typeModel } : {}) };
   if (!/^[a-z0-9][a-z0-9._/-]{0,99}$/i.test(cfg.workerModel || '') ||
       !['none','minimal','low','medium','high','xhigh','max','ultra'].includes(cfg.workerReasoningEffort)) {
@@ -102,7 +106,9 @@ export function providerIdentity(cwd) {
   return { provider, fingerprint: crypto.createHash('sha256').update(JSON.stringify(identity)).digest('hex') };
 }
 export function verificationStatus(cfg, cwd, dir = dataDir()) {
-  const proof = readJson(path.join(dir, 'worker-verification.json')) || readJson(path.join(codexHome(),'plugin-data','pro-flash-orchestrator','worker-verification.json'));
+  const proof = readJson(path.join(dir, 'worker-verification.json'))
+    || readJson(path.join(codexHome(), 'plugin-data', PLUGIN_SLUG, 'worker-verification.json'))
+    || readJson(path.join(codexHome(), 'plugin-data', LEGACY_PLUGIN_SLUG, 'worker-verification.json'));
   const identity = providerIdentity(cwd);
   const verified = proof?.status === 'verified' && proof.workerModel === cfg.workerModel &&
     proof.workerReasoningEffort === cfg.workerReasoningEffort && proof.providerFingerprint === identity.fingerprint;
@@ -176,8 +182,8 @@ export function nativeManifest(original) {
     keywords:['codex','orchestration'] };
 }
 export function marketplace() {
-  return {name:'pro-flash-local',interface:{displayName:'Pro-Flash Orchestrator'},
-    plugins:[{name:'pro-flash-orchestrator',source:{source:'local',path:'./plugins/pro-flash-orchestrator'},
+  return {name:CODEX_MARKETPLACE_NAME,interface:{displayName:BRAND_NAME},
+    plugins:[{name:PLUGIN_SLUG,source:{source:'local',path:`./plugins/${PLUGIN_SLUG}`},
       policy:{installation:'AVAILABLE',authentication:'ON_INSTALL'},category:'Productivity'}]};
 }
 export function redact(text) {

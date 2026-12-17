@@ -2,10 +2,11 @@
 /** Read-only app-server protocol queries. Never changes hook trust. */
 import {spawn} from 'node:child_process';
 import {redact} from './codex-runtime.mjs';
+import {BRAND_NAME,PLUGIN_SLUG,LEGACY_PLUGIN_SLUG,CODEX_BRIDGE_MARKER,LEGACY_CODEX_BRIDGE_MARKER,readBatonEnv} from './env.mjs';
 import {PLUGIN_VERSION} from './lib.mjs';
 export async function inspectNative({cwd,models=false,timeout=20000}={}) {
   return await new Promise((resolve,reject)=>{
-    const child=spawn(process.env.PFO_CODEX_BIN || 'codex',['app-server','--stdio'],{cwd,windowsHide:true,stdio:['pipe','pipe','pipe']});
+    const child=spawn(readBatonEnv('CODEX_BIN',{legacy:['PFO_CODEX_BIN']}) || 'codex',['app-server','--stdio'],{cwd,windowsHide:true,stdio:['pipe','pipe','pipe']});
     let pending='',stderr='',settled=false;const replies={};
     const timer=setTimeout(()=>finish(new Error('Native Codex inspection timed out')),timeout);
     function send(value){child.stdin.write(JSON.stringify(value)+'\n');}
@@ -23,12 +24,19 @@ export async function inspectNative({cwd,models=false,timeout=20000}={}) {
         if(r.id===2||r.id===3)replies[r.id]=r.result;
         if(replies[2]&&(!models||replies[3])){
           const entries=replies[2].data||[];
-          const hooks=entries.flatMap(e=>e.hooks||[]).filter(h=>String(h.pluginId || '').startsWith('pro-flash-orchestrator') || String(h.sourcePath || '').includes('pro-flash-orchestrator') || String(h.command || '').includes('PFO_NATIVE_BRIDGE'));
+          const hooks=entries.flatMap(e=>e.hooks||[]).filter(h=>{
+            const pid=String(h.pluginId || '');
+            const src=String(h.sourcePath || '');
+            const cmd=String(h.command || '')+'\n'+String(h.commandWindows || '');
+            return pid.startsWith(PLUGIN_SLUG) || pid.startsWith(LEGACY_PLUGIN_SLUG)
+              || src.includes(PLUGIN_SLUG) || src.includes(LEGACY_PLUGIN_SLUG)
+              || cmd.includes(CODEX_BRIDGE_MARKER) || cmd.includes(LEGACY_CODEX_BRIDGE_MARKER);
+          });
           const catalog=(replies[3]?.data||[]).map(m=>({id:m.id,model:m.model,displayName:m.displayName,supportedReasoningEfforts:m.supportedReasoningEfforts}));
           finish(null,{hooks,errors:entries.flatMap(e=>e.errors||[]).map(e=>({path:e.path,message:redact(e.message)})),models:catalog});
         }
       }
     });
-    send({id:1,method:'initialize',params:{clientInfo:{name:'pfo_diagnostics',title:'Pro-Flash read-only diagnostics',version:PLUGIN_VERSION},capabilities:{experimentalApi:true}}});
+    send({id:1,method:'initialize',params:{clientInfo:{name:'batonhook_diagnostics',title:`${BRAND_NAME} read-only diagnostics`,version:PLUGIN_VERSION},capabilities:{experimentalApi:true}}});
   });
 }

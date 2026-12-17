@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shared helpers for pro-flash-orchestrator hooks (v0.7.0).
+ * Shared helpers for BatonHook (v1.0.0) hooks.
  *
  * Design rules:
  *  - Hook reads fail safely. An explicit settings save must instead surface
@@ -14,20 +14,59 @@ import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  BRAND_NAME,
+  PLUGIN_SLUG,
+  LEGACY_PLUGIN_SLUG,
+  GITHUB_REPO,
+  GITHUB_REPO_GIT,
+  GITHUB_LATEST_API,
+  CODEX_MARKETPLACE_NAME,
+  LEGACY_CODEX_MARKETPLACE_NAME,
+  CODEX_PLUGIN_ID,
+  LEGACY_CODEX_PLUGIN_ID,
+  CODEX_BRIDGE_MARKER,
+  LEGACY_CODEX_BRIDGE_MARKER,
+  readBatonEnvMeta,
+  readBatonEnv,
+} from './env.mjs';
+
+export {
+  BRAND_NAME,
+  PLUGIN_SLUG,
+  LEGACY_PLUGIN_SLUG,
+  GITHUB_REPO,
+  GITHUB_REPO_GIT,
+  GITHUB_LATEST_API,
+  CODEX_MARKETPLACE_NAME,
+  LEGACY_CODEX_MARKETPLACE_NAME,
+  CODEX_PLUGIN_ID,
+  LEGACY_CODEX_PLUGIN_ID,
+  CODEX_BRIDGE_MARKER,
+  LEGACY_CODEX_BRIDGE_MARKER,
+  readBatonEnvMeta,
+  readBatonEnv,
+};
 
 const SCRIPTS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_DIR = path.dirname(SCRIPTS_DIR);
-const explicitStateDir = process.env.PRO_STATE_DIR || process.env.ARGON_STATE_DIR;
+const explicitStateDir = readBatonEnv('STATE_DIR', { legacy: ['ARGON_STATE_DIR'] });
+const envHarness = readBatonEnv('HARNESS');
+const AGY_DATA_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', PLUGIN_SLUG);
+const LEGACY_AGY_DATA_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', LEGACY_PLUGIN_SLUG);
+const CODEX_DATA_DIR = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'plugin-data', PLUGIN_SLUG);
+const LEGACY_CODEX_DATA_DIR = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'plugin-data', LEGACY_PLUGIN_SLUG);
+const CURSOR_DATA_DIR = path.join(process.env.CURSOR_HOME || path.join(os.homedir(), '.cursor'), 'plugin-data', PLUGIN_SLUG);
+const LEGACY_CURSOR_DATA_DIR = path.join(process.env.CURSOR_HOME || path.join(os.homedir(), '.cursor'), 'plugin-data', LEGACY_PLUGIN_SLUG);
 export const STATE_DIR = explicitStateDir
   ? path.resolve(explicitStateDir)
   : process.env.PLUGIN_DATA ? path.resolve(process.env.PLUGIN_DATA)
-  : process.env.PRO_HARNESS === 'codex' ? path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'plugin-data', 'pro-flash-orchestrator')
-  : process.env.PRO_HARNESS === 'cursor' ? path.join(process.env.CURSOR_HOME || path.join(os.homedir(), '.cursor'), 'plugin-data', 'pro-flash-orchestrator')
+  : envHarness === 'codex' ? CODEX_DATA_DIR
+  : envHarness === 'cursor' ? CURSOR_DATA_DIR
   : path.join(PLUGIN_DIR, '.state');
 // PLUGIN_DATA is not reliably shared with sidecars. This per-user AGY data
 // location survives install replacement and works with a read-only plugin.
-const PANEL_SETTINGS_FILE = path.join(explicitStateDir ? STATE_DIR
-  : path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'pro-flash-orchestrator'), 'worker-settings.json');
+const PANEL_SETTINGS_FILE = path.join(explicitStateDir ? STATE_DIR : AGY_DATA_DIR, 'worker-settings.json');
 export const SESSION_DIR = path.join(STATE_DIR, 'sessions');
 export const LOG_FILE = path.join(STATE_DIR, 'decisions.jsonl');
 export const SPAWN_FILE = path.join(STATE_DIR, 'last_spawn.json');
@@ -61,7 +100,7 @@ export const PLUGIN_VERSION = (() => {
 const ownedLocks = new Map();
 
 export function defaultLockTimeoutMs() {
-  const raw = String(process.env.PRO_LOCK_TIMEOUT_MS || '').trim();
+  const raw = String(readBatonEnv('LOCK_TIMEOUT_MS') || '').trim();
   const parsed = raw ? Number(raw) : NaN;
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 4000;
 }
@@ -179,7 +218,7 @@ export function safeWriteFileSync(filePath, content) {
       return true;
     } catch (err) {
       try {
-        process.stderr.write(`[pro-flash-orchestrator] state write failed: ${filePath}: ${err && err.message}\n`);
+        process.stderr.write(`[${BRAND_NAME}] state write failed: ${filePath}: ${err && err.message}\n`);
       } catch {
         /* ignore */
       }
@@ -236,7 +275,7 @@ export function markSubagentSpawn(parentConvId) {
 }
 
 export function checkAndClaimSubagent(convId, verifiedParentId) {
-  if (!convId || convId === 'unknown' || convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(process.env.PRO_TEST || process.env.ARGON_TEST)) return null;
+  if (!convId || convId === 'unknown' || convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(readBatonEnv('TEST', { legacy: ['ARGON_TEST'] }))) return null;
   // A recent spawn is not identity evidence: another main session may start too.
   if (!verifiedParentId || verifiedParentId === convId) return null;
   try {
@@ -447,7 +486,8 @@ export function adapterCapability(harness = HARNESS) {
 }
 
 export function detectHarness(rawPayload) {
-  if (Object.hasOwn(HARNESS_ADAPTERS, process.env.PRO_HARNESS)) return process.env.PRO_HARNESS;
+  const envHarnessVal = readBatonEnv('HARNESS');
+  if (envHarnessVal && Object.hasOwn(HARNESS_ADAPTERS, envHarnessVal)) return envHarnessVal;
   const raw = rawPayload && typeof rawPayload === 'object' ? rawPayload : null;
   if (!raw) return 'antigravity';
   // Cursor hook payloads carry cursor_version / generation_id / workspace_roots
@@ -495,9 +535,9 @@ export function readUpdateNotice(payload = CTX, {
   now = Date.now(),
 } = {}) {
   try {
-    if (process.env.PRO_NO_UPDATE_CHECK === '1') return null;
+    if (readBatonEnv('NO_UPDATE_CHECK') === '1') return null;
     const convId = String(payload?.conversationId || payload?.session_id || '');
-    if (process.env.PRO_TEST === '1' || process.env.ARGON_TEST === '1' || /^doctor-/i.test(convId)) {
+    if (readBatonEnv('TEST', { legacy: ['ARGON_TEST'] }) === '1' || /^doctor-/i.test(convId)) {
       return null;
     }
     const harness = payload?._harness || (payload && Object.keys(payload).length > 0 ? detectHarness(payload) : getHarness());
@@ -528,13 +568,13 @@ export function readUpdateNotice(payload = CTX, {
       safeWriteFileSync(checkFile, JSON.stringify(stamp, null, 2));
       const tmpRoot = path.resolve(os.tmpdir()).toLowerCase();
       const isTmpState = path.resolve(checkFile).toLowerCase().startsWith(tmpRoot);
-      if (spawnWorker && process.env.PRO_UPDATE_SPAWN !== '0' && (!isTmpState || process.env.PRO_ALLOW_UPDATE_WORKER === '1')) {
+      if (spawnWorker && readBatonEnv('UPDATE_SPAWN') !== '0' && (!isTmpState || readBatonEnv('ALLOW_UPDATE_WORKER') === '1')) {
         try {
           const child = spawn(process.execPath, [path.join(SCRIPTS_DIR, 'check-update-worker.mjs')], {
             detached: true,
             stdio: 'ignore',
             windowsHide: true,
-            env: { ...process.env, PRO_STATE_DIR: path.dirname(checkFile) },
+            env: { ...process.env, BATON_STATE_DIR: path.dirname(checkFile), PRO_STATE_DIR: path.dirname(checkFile) },
           });
           child.unref();
         } catch {
@@ -547,7 +587,7 @@ export function readUpdateNotice(payload = CTX, {
       const latestVersion = data.latestVersion.trim().replace(/^v/i, '');
       const releaseUrl = typeof data.releaseUrl === 'string' && data.releaseUrl.trim()
         ? data.releaseUrl.trim()
-        : 'https://github.com/demgkp1/pro-flash-orchestrator/releases/latest';
+        : `${GITHUB_REPO}/releases/latest`;
       const assetUrl = typeof data.assetUrl === 'string' ? data.assetUrl.trim() : '';
       return {
         currentVersion: String(currentVersion).replace(/^v/i, ''),
@@ -581,7 +621,8 @@ function checkedPanelSettings(value) {
 
 export function readPanelSettings() {
   try {
-    const saved = JSON.parse(fs.readFileSync(PANEL_SETTINGS_FILE, 'utf8'));
+    const file = resolveSettingsReadFile(PANEL_SETTINGS_FILE, 'worker-settings.json', 'antigravity');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     // Read legacy settings without rewriting them or picking between roles.
     if (saved && typeof saved === 'object' && Object.keys(saved).length === 2 &&
         Object.hasOwn(saved, 'research') && Object.hasOwn(saved, 'self')) {
@@ -617,18 +658,18 @@ function validAntigravitySubagentModel(value) {
   return INVOCABLE_SUBAGENT_MODELS.has(normalized) ? normalized : '';
 }
 
-function roleModelEnv(role) {
-  return (role === 'research' ? process.env.PRO_RESEARCH_MODEL : role === 'self' ? process.env.PRO_SELF_MODEL : '') || '';
+function roleModelEnv(role, env = process.env) {
+  return (role === 'research' ? readBatonEnv('RESEARCH_MODEL', { env }) : role === 'self' ? readBatonEnv('SELF_MODEL', { env }) : '') || '';
 }
 
-function agyEnvOverride(role) {
-  return validAntigravitySubagentModel(roleModelEnv(role)) || validAntigravitySubagentModel(process.env.PRO_WORKER_MODEL) || null;
+function agyEnvOverride(role, env = process.env) {
+  return validAntigravitySubagentModel(roleModelEnv(role, env)) || validAntigravitySubagentModel(readBatonEnv('WORKER_MODEL', { env })) || null;
 }
 
 // Read-only role overrides. Neither the shared preference nor the
 // lower-priority, capability-dependent Hydrogen fallback is an override.
-export function panelModelOverrides() {
-  return { research: agyEnvOverride('research'), self: agyEnvOverride('self') };
+export function panelModelOverrides(env = process.env) {
+  return { research: agyEnvOverride('research', env), self: agyEnvOverride('self', env) };
 }
 
 export function economicAgyModel(payload) {
@@ -636,28 +677,29 @@ export function economicAgyModel(payload) {
   return modelNames(payload).some((name) => /hydrogen/i.test(name)) ? 'inherit' : 'flash';
 }
 
-function configuredAgyModel(role, payload) {
-  const env = agyEnvOverride(role);
-  if (env) return env;
+function configuredAgyModel(role, payload, env = process.env) {
+  const envOverride = agyEnvOverride(role, env);
+  if (envOverride) return envOverride;
   const { model } = readPanelSettings();
   if (model !== 'auto') return model;
-  const hydrogen = process.env.PRO_HYDROGEN_ID && readCapabilities(payload).hasHydrogen === true
-    ? validAntigravitySubagentModel(process.env.PRO_HYDROGEN_ID)
+  const hydrogenId = readBatonEnv('HYDROGEN_ID', { env });
+  const hydrogen = hydrogenId && readCapabilities(payload).hasHydrogen === true
+    ? validAntigravitySubagentModel(hydrogenId)
     : '';
   return hydrogen || economicAgyModel(payload);
 }
 
 export function userAllowsAgyPro(payload) {
   // AGY supplies the original user turn; never use a task's Prompt or saved state.
-  return typeof payload?.lastUserInput === 'string' && /\[(?:FORCE-PRO|FORCE-ARGON)\]/i.test(payload.lastUserInput);
+  return typeof payload?.lastUserInput === 'string' && /\[(?:FORCE-BATON|FORCE-PRO|FORCE-ARGON)\]/i.test(payload.lastUserInput);
 }
 
-export function targetWorkerModel(harness = HARNESS, taskType = '', payload = CTX) {
+export function targetWorkerModel(harness = HARNESS, taskType = '', payload = CTX, env = process.env) {
   if (harness === 'antigravity') {
-    const preferred = configuredAgyModel(taskType, payload);
+    const preferred = configuredAgyModel(taskType, payload, env);
     return preferred === 'pro' && !userAllowsAgyPro(payload) ? economicAgyModel(payload) : preferred;
   }
-  const trimmedEnv = roleModelEnv(taskType).trim() || (process.env.PRO_WORKER_MODEL || '').trim();
+  const trimmedEnv = roleModelEnv(taskType, env).trim() || String(readBatonEnv('WORKER_MODEL', { env }) || '').trim();
   if (trimmedEnv) return trimmedEnv;
   // Per-platform worker fallback lives in the adapter contract table
   // (claude -> haiku, codex -> gpt-5-mini, everything else -> flash).
@@ -666,6 +708,10 @@ export function targetWorkerModel(harness = HARNESS, taskType = '', payload = CT
 
 
 /* --------------------------------------------------------- AGY capabilities */
+
+const WORKER_MARKER_RE = /\[(?:BATON-WORKER|BATON-CONTRACT|FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/;
+const WORKER_PREFIX_RE = /^\s*\[(?:BATON-WORKER|BATON-CONTRACT|FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/;
+const WORKER_APPEND_RE = /\n\n\[(?:BATON-CONTRACT|PRO-CONTRACT|ARGON-CONTRACT)\]\s+(?:汇报仅限结构化摘要|【深度研报契约】|【并发调研契约】|完成后仅回复四列表格|保持紧凑回报)/;
 
 function modelNames(payload) {
   return [payload?.modelName, payload?.model].filter((name) => typeof name === 'string' && name.trim());
@@ -686,8 +732,8 @@ function capabilitySubagent(payload) {
   const state = p.conversationId ? readSession(p.conversationId) : {};
   if (state.isSubAgent === true && state.subagentEvidence) return true;
   const input = String(p.lastUserInput || '');
-  return /^\s*\[(?:FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/.test(input) ||
-    /\n\n\[(?:PRO-CONTRACT|ARGON-CONTRACT)\]\s+(?:汇报仅限结构化摘要|【深度研报契约】|【并发调研契约】|完成后仅回复四列表格|保持紧凑回报)/.test(input) ||
+  return WORKER_PREFIX_RE.test(input) ||
+    WORKER_APPEND_RE.test(input) ||
     (input.includes('<SYSTEM_MESSAGE>') && (input.includes('[Message]') || input.includes('sender=')));
 }
 
@@ -842,8 +888,27 @@ export const TIER_TABLE = {
 };
 
 const isAgyHarness = (harness) => !harness || harness === 'antigravity';
+function legacySettingsDir(harness) {
+  if (explicitStateDir) return '';
+  if (isAgyHarness(harness)) return LEGACY_AGY_DATA_DIR;
+  if (process.env.PLUGIN_DATA) return '';
+  if (harness === 'codex') return LEGACY_CODEX_DATA_DIR;
+  if (harness === 'cursor') return LEGACY_CURSOR_DATA_DIR;
+  return '';
+}
+
+function resolveSettingsReadFile(primaryFile, filename, harness) {
+  if (fs.existsSync(primaryFile)) return primaryFile;
+  const legacyDir = legacySettingsDir(harness);
+  if (legacyDir) {
+    const legacyFile = path.join(legacyDir, filename);
+    if (fs.existsSync(legacyFile)) return legacyFile;
+  }
+  return primaryFile;
+}
+
 const TASK_TIER_FILE = path.join(
-  explicitStateDir || !isAgyHarness(process.env.PRO_HARNESS)
+  explicitStateDir || !isAgyHarness(envHarness)
     ? STATE_DIR
     : path.dirname(PANEL_SETTINGS_FILE),
   'task-tier.json'
@@ -863,11 +928,12 @@ function checkedTaskTierSetting(value) {
 }
 
 /** Panel "task scale" setting, stored beside worker-settings.json (AGY) or STATE_DIR. */
-export function readTaskTierSetting(harness = process.env.PRO_HARNESS || HARNESS) {
+export function readTaskTierSetting(harness = readBatonEnv('HARNESS') || HARNESS) {
   try {
-    const file = !explicitStateDir && !isAgyHarness(harness)
+    const primary = !explicitStateDir && !isAgyHarness(harness)
       ? path.join(STATE_DIR, 'task-tier.json')
       : TASK_TIER_FILE;
+    const file = resolveSettingsReadFile(primary, 'task-tier.json', harness);
     return checkedTaskTierSetting(JSON.parse(fs.readFileSync(file, 'utf8')));
   } catch { return { tier: 'auto' }; }
 }
@@ -898,11 +964,12 @@ export function writeTaskTierSetting(value) {
 }
 
 /** Panel "orchestrator mode" setting, stored beside task-tier.json. */
-export function readOrchestratorModeSetting(harness = process.env.PRO_HARNESS || HARNESS) {
+export function readOrchestratorModeSetting(harness = readBatonEnv('HARNESS') || HARNESS) {
   try {
-    const file = !explicitStateDir && !isAgyHarness(harness)
+    const primary = !explicitStateDir && !isAgyHarness(harness)
       ? path.join(STATE_DIR, 'orchestrator-mode.json')
       : ORCHESTRATOR_MODE_FILE;
+    const file = resolveSettingsReadFile(primary, 'orchestrator-mode.json', harness);
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     const mode = parsed && typeof parsed.mode === 'string' ? parsed.mode.trim().toLowerCase() : '';
     return ORCHESTRATOR_MODE_CHOICES.includes(mode) ? mode : 'coexist';
@@ -919,9 +986,9 @@ export function writeOrchestratorModeSetting(value) {
 }
 
 export function resolveOrchestratorPolicy(env = process.env) {
-  const fromEnv = String((env && env.PRO_ORCHESTRATOR_MODE) || '').trim().toLowerCase();
+  const fromEnv = String(readBatonEnv('ORCHESTRATOR_MODE', { env }) || '').trim().toLowerCase();
   if (ORCHESTRATOR_MODE_CHOICES.includes(fromEnv)) return fromEnv;
-  const fromSetting = readOrchestratorModeSetting();
+  const fromSetting = readOrchestratorModeSetting(readBatonEnv('HARNESS', { env }) || HARNESS);
   return ORCHESTRATOR_MODE_CHOICES.includes(fromSetting) ? fromSetting : 'coexist';
 }
 
@@ -940,11 +1007,12 @@ function normalizeFanoutChoice(value) {
 }
 
 /** Panel "max fanout" setting, stored beside task-tier.json. */
-export function readFanoutSetting(harness = process.env.PRO_HARNESS || HARNESS) {
+export function readFanoutSetting(harness = readBatonEnv('HARNESS') || HARNESS) {
   try {
-    const file = !explicitStateDir && !isAgyHarness(harness)
+    const primary = !explicitStateDir && !isAgyHarness(harness)
       ? path.join(STATE_DIR, 'fanout-settings.json')
       : FANOUT_SETTINGS_FILE;
+    const file = resolveSettingsReadFile(primary, 'fanout-settings.json', harness);
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) ||
         Reflect.ownKeys(parsed).length !== 1 || !Object.hasOwn(parsed, 'maxFanout')) {
@@ -966,10 +1034,10 @@ export function writeFanoutSetting(value) {
 
 /**
  * Effective single-batch fanout policy.
- * Priority: PRO_MAX_FANOUT env var (1..16 or 'auto') > panel fanout-settings.json > default 'auto' (model-driven, safety cap 10).
+ * Priority: BATON_MAX_FANOUT / PRO_MAX_FANOUT env var (1..16 or 'auto') > panel fanout-settings.json > default 'auto' (model-driven, safety cap 10).
  */
-export function resolveFanoutCap(env = process.env, harness = process.env.PRO_HARNESS || HARNESS) {
-  const envRaw = String((env && env.PRO_MAX_FANOUT) || '').trim().toLowerCase();
+export function resolveFanoutCap(env = process.env, harness = readBatonEnv('HARNESS', { env }) || HARNESS) {
+  const envRaw = String(readBatonEnv('MAX_FANOUT', { env }) || '').trim().toLowerCase();
   if (envRaw) {
     if (envRaw === 'auto') {
       return { cap: DEFAULT_FANOUT_SAFETY_CAP, mode: 'auto', source: 'env', raw: 'auto' };
@@ -1035,11 +1103,11 @@ export function countChangedFiles(workspace) {
  */
 export function resolveTaskTier({ input = '', changedFiles = 0, env = process.env } = {}) {
   const marker = String(input).match(/\[SCALE=(S|M|L|XL)\]/i)?.[1]?.toUpperCase() || '';
-  const envTier = String(env.PRO_TASK_TIER || '').toUpperCase();
-  const panelTier = readTaskTierSetting().tier;
+  const envTier = String(readBatonEnv('TASK_TIER', { env }) || '').toUpperCase();
+  const panelTier = readTaskTierSetting(readBatonEnv('HARNESS', { env }) || HARNESS).tier;
   const explicit = [marker, envTier, panelTier].find((value) => TIER_ORDER.includes(value)) || '';
   if (explicit) return { tier: explicit, source: 'explicit' };
-  if (env.PRO_TIER_AUTO === '0') return { tier: 'M', source: 'heuristic' };
+  if (readBatonEnv('TIER_AUTO', { env }) === '0') return { tier: 'M', source: 'heuristic' };
   const signals = tierSignalsFromInput(input);
   const files = Math.max(signals.fileCount, Number(changedFiles) || 0);
   if (files >= 6 || signals.xl) return { tier: 'XL', source: 'heuristic' };
@@ -1122,10 +1190,11 @@ export function isHighRiskPath(file) {
  */
 export function detectNativeOrchestrator(payload, state = null, { isNewUserTurn = false, env = process.env } = {}) {
   const policy = resolveOrchestratorPolicy(env);
-  if (env && env.PRO_NATIVE_ORCHESTRATOR === '1') {
+  const nativeFlag = readBatonEnv('NATIVE_ORCHESTRATOR', { env });
+  if (nativeFlag === '1') {
     return { active: true, source: 'env-on', model: String(payload?.modelName || payload?.model || 'env'), policy };
   }
-  if (env && env.PRO_NATIVE_ORCHESTRATOR === '0') {
+  if (nativeFlag === '0') {
     return { active: false, source: 'env-off', model: '', policy };
   }
   const modelNameStr = String(payload?.modelName || '').trim();
@@ -1152,16 +1221,16 @@ export function detectNativeOrchestrator(payload, state = null, { isNewUserTurn 
 }
 
 /** Native Orchestrator owns dispatch and file-count policy; retain other guards. */
-export function isNativeOrchestrator(payload, state = null) {
-  return detectNativeOrchestrator(payload, state).active;
+export function isNativeOrchestrator(payload, state = null, opts = undefined) {
+  return detectNativeOrchestrator(payload, state, opts).active;
 }
 
-export function isNativeWriteExempt(payload, state = null) {
-  return detectNativeOrchestrator(payload, state).active;
+export function isNativeWriteExempt(payload, state = null, opts = undefined) {
+  return detectNativeOrchestrator(payload, state, opts).active;
 }
 
-export function isNativeReadExempt(payload, state = null) {
-  const d = detectNativeOrchestrator(payload, state);
+export function isNativeReadExempt(payload, state = null, opts = undefined) {
+  const d = detectNativeOrchestrator(payload, state, opts);
   return d.active && d.policy === 'lite-full';
 }
 
@@ -1478,8 +1547,8 @@ export function mentions(payload, token) {
  * *user's* message for a main agent and a user may paste those tokens.
  */
 const PARENT_SENDER_RE = /\bsender=([a-zA-Z0-9._:-]+)/;
-const PARENT_MARKER_RE = /\[PRO-PARENT:([a-zA-Z0-9._:-]+)\]/;
-const workerParentId = (text) => text.match(PARENT_MARKER_RE)?.[1] || text.match(PARENT_SENDER_RE)?.[1] || '';
+const PARENT_MARKER_RE = /\[(?:BATON|PRO)-PARENT:([^\]]+)\]/;
+const workerParentId = (text) => text.match(PARENT_MARKER_RE)?.[1]?.trim() || text.match(PARENT_SENDER_RE)?.[1] || '';
 
 function transcriptIdentity(rawPath) {
   try {
@@ -1529,9 +1598,7 @@ function transcriptIdentity(rawPath) {
           if (
             content.includes('[Message]') ||
             content.includes('sender=') ||
-            content.includes('[FLASH-WORKER]') ||
-            content.includes('[PRO-CONTRACT]') ||
-            content.includes('[ARGON-CONTRACT]')
+            WORKER_MARKER_RE.test(content)
           ) {
             return { verdict: true, parentId: workerParentId(content) };
           }
@@ -1541,7 +1608,7 @@ function transcriptIdentity(rawPath) {
 
     if (!parsedAnyStep) {
       if ((text.includes('<SYSTEM_MESSAGE>') && (text.includes('[Message]') || text.includes('sender='))) ||
-          /\[(?:FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/.test(text)) {
+          WORKER_MARKER_RE.test(text)) {
         return { verdict: true, parentId: workerParentId(text) };
       }
     }
@@ -1560,7 +1627,7 @@ export function isSubAgent(payload) {
   try {
     const p = payload || {};
     const convId = String((p && p.conversationId) || '');
-    const isDoctor = convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(process.env.PRO_TEST || process.env.ARGON_TEST);
+    const isDoctor = convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(readBatonEnv('TEST', { legacy: ['ARGON_TEST'] }));
     const sess = convId && convId !== 'unknown' ? readSession(convId) : {};
     const ctx = p.callerContext;
     const parent = p.parentConversationId || (ctx && typeof ctx === 'object' && ctx.parentConversationId);
@@ -1607,8 +1674,8 @@ export function isSubAgent(payload) {
     const senderParent = workerParentId(input);
     const contractInput =
       (input.includes('<SYSTEM_MESSAGE>') && (input.includes('[Message]') || input.includes('sender='))) ||
-      /^\s*\[(?:FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/.test(input) ||
-      /\n\n\[(?:PRO-CONTRACT|ARGON-CONTRACT)\]\s+(?:汇报仅限结构化摘要|【深度研报契约】|【并发调研契约】|完成后仅回复四列表格|保持紧凑回报)/.test(input);
+      WORKER_PREFIX_RE.test(input) ||
+      WORKER_APPEND_RE.test(input);
     if (!isDoctor && sess.isSubAgent === true && sess.subagentEvidence) {
       remember(sess.subagentEvidence, sess.parentConversationId || (contractInput ? senderParent : ''));
       return true;
@@ -1631,10 +1698,10 @@ export function isSubAgent(payload) {
  * off     -> do nothing at all (still logs nothing)
  * shadow  -> compute the decision, log it, but never change behaviour
  * enforce -> apply
- * Resolution order: PRO_MODE env > ARGON_MODE env > .state/mode.json > "enforce".
+ * Resolution order: BATON_MODE env > PRO_MODE env > ARGON_MODE env > .state/mode.json > "enforce".
  */
-export function currentMode() {
-  const fromEnv = String(process.env.PRO_MODE || process.env.ARGON_MODE || '').trim().toLowerCase();
+export function currentMode(env = process.env) {
+  const fromEnv = String(readBatonEnv('MODE', { env, legacy: ['ARGON_MODE'] }) || '').trim().toLowerCase();
   if (MODES.has(fromEnv)) return fromEnv;
   try {
     const cfg = JSON.parse(fs.readFileSync(path.join(STATE_DIR, 'mode.json'), 'utf8'));
@@ -2124,7 +2191,7 @@ export function setContext(payload) {
 }
 
 export function logDecision(entry) {
-  if (entry && entry.action === 'pass' && entry.mode !== 'shadow' && !process.env.PRO_LOG_PASS) return;
+  if (entry && entry.action === 'pass' && entry.mode !== 'shadow' && !readBatonEnv('LOG_PASS')) return;
   try {
     ensureStateDir();
     const conv = CTX && CTX.conversationId ? String(CTX.conversationId).slice(0, 8) : '';
@@ -2139,7 +2206,7 @@ export function logDecision(entry) {
       ts: new Date().toISOString(),
       ...(conv ? { conv } : {}),
       harness: HARNESS,
-      ...((process.env.PRO_TEST === '1' || process.env.ARGON_TEST === '1') ? { test: true } : {}),
+      ...((readBatonEnv('TEST', { legacy: ['ARGON_TEST'] }) === '1') ? { test: true } : {}),
       ...safeEntry,
     };
     try {

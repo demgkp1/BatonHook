@@ -5,9 +5,13 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {codexHome,dataDir,readJson,writeJson as writeRuntimeJson,workerConfig,verificationStatus,sessionIdentity,agentOverride,redact} from './codex-runtime.mjs';
+import {BRAND_NAME,PLUGIN_SLUG,LEGACY_PLUGIN_SLUG,readBatonEnv} from './env.mjs';
 const root=path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const stateDir=dataDir();
+process.env.BATON_HARNESS='codex';
 process.env.PRO_HARNESS='codex';
-process.env.PRO_STATE_DIR=dataDir();
+process.env.BATON_STATE_DIR=stateDir;
+process.env.PRO_STATE_DIR=stateDir;
 const lib=await import('./lib.mjs');
 let raw={}; let mode='enforce';
 const emit=(value)=>process.stdout.write(JSON.stringify(value));
@@ -64,21 +68,28 @@ try {
   const payload=lib.normalizeIncomingPayload({...raw,...(!identity.sub && raw.agent_id ? {agent_id:undefined} : {}),...(nativeTool?{tool_name:nativeTool}:{}),conversationId:identity.conversationId,
     ...(identity.sub ? {parentConversationId:identity.root} : {})},'codex');
   lib.setContext(payload);
-  const control=path.join(codexHome(),'plugin-data','pro-flash-orchestrator');
-  if(!process.env.PRO_MODE && !fs.existsSync(path.join(process.env.PRO_STATE_DIR,'mode.json'))) {
-    const configuredMode=readJson(path.join(control,'mode.json'))?.mode;
-    if(['off','shadow','enforce'].includes(configuredMode))process.env.PRO_MODE=configuredMode;
+  const control=path.join(codexHome(),'plugin-data',PLUGIN_SLUG);
+  const legacyControl=path.join(codexHome(),'plugin-data',LEGACY_PLUGIN_SLUG);
+  if(!readBatonEnv('MODE',{legacy:['ARGON_MODE']}) && !fs.existsSync(path.join(stateDir,'mode.json'))) {
+    const configuredMode=(readJson(path.join(control,'mode.json')) || readJson(path.join(legacyControl,'mode.json')))?.mode;
+    if(['off','shadow','enforce'].includes(configuredMode)) {
+      process.env.BATON_MODE=configuredMode;
+      process.env.PRO_MODE=configuredMode;
+    }
   }
   mode=lib.currentMode();
   const event=raw.hook_event_name;
   if(mode === 'off') {emit({});process.exit(0);}
   const roleType = raw.agent_type || lib.readSession(identity.conversationId).workerType || '';
   const workerType = /explor|research|plan/i.test(String(roleType)) ? 'research' : 'self';
-  cfg=workerConfig(undefined, identity.sub ? workerType : '');process.env.PRO_WORKER_MODEL=cfg.workerModel;
+  cfg=workerConfig(undefined, identity.sub ? workerType : '');
+  process.env.BATON_WORKER_MODEL=cfg.workerModel;
+  process.env.PRO_WORKER_MODEL=cfg.workerModel;
   lib.logDecision({hook:'codex-runtime',action:'event',mode,event,model:String(raw.model || ''),
     sub:identity.sub,agentId:identity.sub ? identity.id : undefined,turnId:raw.turn_id || ''});
-  writeJson(path.join(control,'last-hook.json'),{event,observedAt:new Date().toISOString(),dataDir:process.env.PRO_STATE_DIR,pluginRoot:root,version:JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8')).version});
-  if(process.env.PFO_TEST_TRACE)fs.appendFileSync(process.env.PFO_TEST_TRACE,redact(JSON.stringify({event,tool_name:raw.tool_name,tool_input:raw.tool_input,model:raw.model,session_id:raw.session_id,agent_id:raw.agent_id,transcript_path:raw.transcript_path}))+'\n');
+  writeJson(path.join(control,'last-hook.json'),{event,observedAt:new Date().toISOString(),dataDir:stateDir,pluginRoot:root,version:JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8')).version});
+  const testTrace=readBatonEnv('TEST_TRACE',{legacy:['PFO_TEST_TRACE']});
+  if(testTrace)fs.appendFileSync(testTrace,redact(JSON.stringify({event,tool_name:raw.tool_name,tool_input:raw.tool_input,model:raw.model,session_id:raw.session_id,agent_id:raw.agent_id,transcript_path:raw.transcript_path}))+'\n');
   const rootState='codex-root:'+identity.root;
   if(event === 'SubagentStart' || event === 'SubagentStop') {
     const state=lib.updateSession(rootState,s=>{
@@ -107,7 +118,7 @@ try {
     const failure=Boolean(raw.error) || ['error','errored','failed','failure'].includes(status);
     if(failure && String(raw.model || '') === cfg.workerModel) {
       const check=verificationStatus(cfg,raw.cwd);
-      writeJson(path.join(process.env.PRO_STATE_DIR,'worker-verification.json'),{...(check.proof || {}),status:'invalidated',
+      writeJson(path.join(stateDir,'worker-verification.json'),{...(check.proof || {}),status:'invalidated',
         workerModel:cfg.workerModel,workerReasoningEffort:cfg.workerReasoningEffort,providerFingerprint:check.fingerprint,
         invalidatedAt:new Date().toISOString(),invalidationReason:'post-model-failure'});
     }
@@ -116,12 +127,12 @@ try {
     emit({});
   } else if(event === 'SessionStart') {
     const check=verificationStatus(cfg,raw.cwd);
-    const text='[Pro-Flash Orchestrator Active] Codex v'+JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8')).version+
+    const text=`[${BRAND_NAME} Active] Codex v`+JSON.parse(fs.readFileSync(path.join(root,'plugin.json'),'utf8')).version+
       '. Mode='+mode+'. Worker='+cfg.workerModel+' ('+cfg.workerReasoningEffort+'), verified='+check.verified+'. '+
       (lib.isNativeOrchestrator(payload)
         ? 'Native Orchestrator Lite Guard Mode: file-count limits are exempt; recursion, polling, command and contract guards remain active. '
-        : 'For engineering work, follow the bundled flash-dev skill: keep decisions and up to two benchmark edits in the main agent; delegate independent exploration and peripheral edits. ')+
-      'Use native spawn and wait tools; research workers deliver structured deep reports (compact summary matrix in concurrent multi-research without writing files) while implementation workers return a 4-column table and focused tests. Only the user may enable [FORCE-PRO]. '+
+        : 'For engineering work, follow the bundled baton skill (or flash-dev alias): keep decisions and up to two benchmark edits in the main agent; delegate independent exploration and peripheral edits. ')+
+      'Use native spawn and wait tools; research workers deliver structured deep reports (compact summary matrix in concurrent multi-research without writing files) while implementation workers return a 4-column table and focused tests. Only the user may enable [FORCE-BATON] / [FORCE-PRO]. '+
       (!check.verified ? 'Worker dispatch is blocked until a real model verification succeeds; other guards remain active.' : '');
     emit(mode === 'shadow' || identity.sub ? {} : context(event,text));
   } else if(event === 'UserPromptSubmit') {
@@ -149,7 +160,7 @@ try {
     const tool=nativeTool;
     const input=raw.tool_input && typeof raw.tool_input === 'object' ? raw.tool_input : {};
     const userInput=String(lib.readSession(identity.root).lastUserInput || '');
-    const forced=/\[FORCE-PRO\]/i.test(userInput);
+    const forced=/\[(?:FORCE-BATON|FORCE-PRO)\]/i.test(userInput);
     const guardUserInput=userInput.replace(/\[(?:FORCE-ARGON|ALLOW-PRO)\]/gi,'[IGNORED-LEGACY-EXEMPTION]');
     const guardPayload={...payload,lastUserInput:guardUserInput};
     if(identity.sub && raw.model && raw.model !== cfg.workerModel && !forced && mode === 'enforce') {
@@ -161,6 +172,7 @@ try {
         emit(deny('Subagents cannot spawn nested subagents.'));process.exit(0);
       }
       cfg=workerConfig(undefined,lib.getArgs(payload).TypeName);
+      process.env.BATON_WORKER_MODEL=cfg.workerModel;
       process.env.PRO_WORKER_MODEL=cfg.workerModel;
       const check=verificationStatus(cfg,raw.cwd);
       if(!forced && !check.verified && mode === 'enforce') {
@@ -197,7 +209,7 @@ try {
         emit(mode === 'enforce' ? deny('Cannot safely extract apply_patch target paths.') : {});process.exit(0);
       }
       const protectedFiles=[path.join(codexHome(),'hooks.json'),
-        ...['mode.json','config.json','worker-verification.json'].flatMap(name=>[path.join(control,name),path.join(process.env.PRO_STATE_DIR,name)])]
+        ...['mode.json','config.json','worker-verification.json'].flatMap(name=>[path.join(control,name),path.join(legacyControl,name),path.join(stateDir,name)])]
         .map(p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p));
       if(paths.some(p=>{const resolved=lib.resolvePath(p,payload);return protectedFiles.includes(process.platform==='win32'?resolved.toLowerCase():resolved);}) && mode === 'enforce') {
         emit(deny('Plugin control and verification files are user-managed and cannot be edited by agents.'));process.exit(0);
@@ -211,6 +223,6 @@ try {
   } else emit({});
 } catch(error) {
   const reason=redact(error.message || error).slice(0,250);
-  if(raw.hook_event_name === 'PreToolUse' && mode === 'enforce') emit(deny('PFO guard failed safely: '+reason));
-  else emit({systemMessage:'PFO hook failed: '+reason});
+  if(raw.hook_event_name === 'PreToolUse' && mode === 'enforce') emit(deny(`${BRAND_NAME} guard failed safely: `+reason));
+  else emit({systemMessage:`${BRAND_NAME} hook failed: `+reason});
 }

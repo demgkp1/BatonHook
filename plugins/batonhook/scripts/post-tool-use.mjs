@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BRAND_NAME } from './env.mjs';
 import {
   BUILD_LOCK_FILE,
   currentMode,
@@ -168,7 +169,7 @@ function run() {
         });
         recordMetric({ routeFallbacks: 1 }, { convId });
         if (harness === 'claude' || harness === 'codex') {
-          additionalContext = `[Pro-Flash Orchestrator] 子代理模型路由 (${usedModel}) 失败，已自动回退为 inherit（继承主会话模型），请直接重试派单。`;
+          additionalContext = `[${BRAND_NAME}] 子代理模型路由 (${usedModel}) 失败，已自动回退为 inherit（继承主会话模型），请直接重试派单。`;
         }
       }
     }

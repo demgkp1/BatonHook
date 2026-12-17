@@ -1,12 +1,12 @@
 {
-  "name": "pro-flash-orchestrator",
-  "version": "0.9.2",
+  "name": "batonhook",
+  "version": "1.0.0",
   "description": "Native Codex orchestration guards",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
-  "onboardingSkill": "./skills/pfo-setup/SKILL.md",
+  "onboardingSkill": "./skills/baton-setup/SKILL.md",
   "interface": {
-    "displayName": "Pro-Flash Orchestrator for Codex",
+    "displayName": "BatonHook for Codex",
     "shortDescription": "Verified workers and native guards"
   }
 }
