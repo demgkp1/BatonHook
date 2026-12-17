@@ -573,7 +573,7 @@ async function test6_parallel12DispatchStress() {
       cwd: SCRIPT_DIR,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, PRO_STATE_DIR: TMP_DIR, PRO_MODE: 'enforce', PRO_MAX_FANOUT: '16' },
+      env: { ...process.env, PRO_STATE_DIR: TMP_DIR, PRO_MODE: 'enforce', PRO_MAX_FANOUT: '16', BATON_LOCK_TIMEOUT_MS: '15000' },
     });
     let stdout = '';
     let stderr = '';
