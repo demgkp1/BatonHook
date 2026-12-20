@@ -24,8 +24,10 @@ import {
   economicAgyModel,
   escalateTier,
   getArgs,
+  isCustomSubagentModel,
   isSubAgent,
   lastUserInput,
+  level1FallbackModel,
   logDecision,
   markSubagentSpawn,
   output,
@@ -33,6 +35,7 @@ import {
   readCapabilities,
   readSession,
   recordMetric,
+  resolveAgySubagentTarget,
   resolveFanoutCap,
   setContext,
   targetWorkerModel,
@@ -312,33 +315,54 @@ function decide() {
     const lower = model.toLowerCase();
     const currentModel = String((payload && payload.modelName) || '').toLowerCase();
 
+    const role = typeName === 'research' ? 'research' : 'self';
     let targetModel;
+    let resolvedTarget = null;
     if (orch.active) {
       if (agyEnum && lower === 'pro' && !forced) targetModel = economicAgyModel(payload);
-    } else if (!forced || agyEnum) {
-      const preferred = targetWorkerModel(harness, typeName, payload);
-      // A configured pro can take effect on an authorized turn. Otherwise keep
-      // the old pass-through for genuine force requests (including host IDs).
-      if (!forced || (preferred === 'pro' && lower !== 'pro')) targetModel = preferred;
+    } else if (agyEnum) {
+      resolvedTarget = resolveAgySubagentTarget(role, payload);
+      const preferred = resolvedTarget.model === 'pro' && !forced
+        ? economicAgyModel(payload)
+        : resolvedTarget.model;
+      // Pass through explicitly configured custom slugs so AGY can be probed;
+      // otherwise enforce standard tier or authorized pro.
+      if (!forced || (resolvedTarget.model === 'pro' && lower !== 'pro')) {
+        targetModel = preferred;
+      }
+    } else if (!forced) {
+      targetModel = targetWorkerModel(harness, typeName, payload);
     }
 
     const desiredModel = targetModel || model;
     const explicitPro = forced && (lower === 'pro' || targetModel === 'pro');
-    if (
-      !orch.active &&
-      !explicitPro &&
-      currentState?.routeFallback?.active &&
-      currentState.routeFallback.to === 'inherit' &&
-      desiredModel.toLowerCase() !== 'inherit'
-    ) {
-      logDecision({
-        hook: 'guard-subagent',
-        action: 'route-fallback-applied',
-        mode,
-        from: desiredModel || '(missing)',
-        to: 'inherit',
-      });
-      targetModel = 'inherit';
+    const fb = currentState?.routeFallback;
+    if (!orch.active && !explicitPro && fb?.active) {
+      const fbLevel = Number(fb.level) || (fb.to === 'inherit' ? 2 : 1);
+      if (fbLevel >= 2 && desiredModel.toLowerCase() !== 'inherit') {
+        logDecision({
+          hook: 'guard-subagent',
+          action: 'route-fallback-applied',
+          level: 2,
+          role,
+          mode,
+          from: desiredModel || '(missing)',
+          to: 'inherit',
+        });
+        targetModel = 'inherit';
+      } else if (fbLevel === 1 && isCustomSubagentModel(desiredModel)) {
+        const safeTier = level1FallbackModel(role);
+        logDecision({
+          hook: 'guard-subagent',
+          action: 'route-fallback-applied',
+          level: 1,
+          role,
+          mode,
+          from: desiredModel,
+          to: safeTier,
+        });
+        targetModel = safeTier;
+      }
     }
 
     if (targetModel && (lower !== targetModel.toLowerCase() || args.Model !== targetModel)) {
@@ -350,6 +374,27 @@ function decide() {
     if (nextPrompt) overwrite[promptKey] = nextPrompt;
 
     const convId = String((payload && payload.conversationId) || '');
+    const finalModel = overwrite.Model || model;
+    const toolCallId = String(payload?.toolCall?.id || payload?.tool_use_id || '');
+    const dispatchIsCustom = finalModel === resolvedTarget?.model && resolvedTarget?.isCustom === true
+      ? true
+      : isCustomSubagentModel(finalModel);
+    if (convId) {
+      updateSession(convId, (state) => {
+        const entry = {
+          role,
+          model: finalModel,
+          isCustom: dispatchIsCustom,
+          toolCallId,
+          at: Date.now(),
+        };
+        state.lastSubagentDispatch = entry;
+        const recent = Array.isArray(state.recentSubagentDispatches) ? state.recentSubagentDispatches : [];
+        recent.push(entry);
+        state.recentSubagentDispatches = recent.slice(-20);
+        return state;
+      });
+    }
     recordMetric(
       typeName === 'research' ? { researchDispatched: 1 } : { selfDispatched: 1 },
       { convId },

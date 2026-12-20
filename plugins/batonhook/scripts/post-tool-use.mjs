@@ -17,10 +17,13 @@ import { fileURLToPath } from 'node:url';
 import { BRAND_NAME } from './env.mjs';
 import {
   BUILD_LOCK_FILE,
+  adapterFor,
   currentMode,
   getArgs,
   getHarness,
+  isCustomSubagentModel,
   isSubAgent,
+  level1FallbackModel,
   logDecision,
   maskSecrets,
   output,
@@ -38,7 +41,7 @@ const SPAWN_TOOLS = new Set(['invoke_subagent', 'Task', 'Agent', 'spawn_agent'])
 const SHELL_TOOLS = new Set(['run_command', 'Bash', 'shell', 'exec_command']);
 
 const MODEL_ROUTING_ERROR_RE =
-  /invalid.*model|unknown\s+model|model.*not\s+found|unsupported.*model|model\s+alias|invalid\s+argument.*model|no\s+such\s+model|model.*unavailable/i;
+  /invalid.*model|unknown\s+model|model.*not\s+found|unsupported.*model|model\s+alias|invalid\s+argument.*model|no\s+such\s+model|model.*unavailable|enum.*model|model.*enum|schema.*model|model.*schema|must\s+be\s+one\s+of.*(?:flash|inherit|pro)/i;
 const NON_ROUTING_ERROR_RE = /cancel|aborted|quota|rate.?limit|429/i;
 
 export function isModelRoutingError(errText) {
@@ -135,41 +138,87 @@ function run() {
   if (SPAWN_TOOLS.has(tName)) {
     if (!isSubAgent(payload) && errText) {
       const args = getArgs(payload);
-      const usedModel = clean(args.Model ?? args.model);
+      const session = convId ? readSession(convId) : null;
+      const recentDispatches = Array.isArray(session?.recentSubagentDispatches)
+        ? session.recentSubagentDispatches
+        : [];
+      let dispatch = null;
+      if (toolCallId) {
+        for (let i = recentDispatches.length - 1; i >= 0; i -= 1) {
+          if (recentDispatches[i] && recentDispatches[i].toolCallId === toolCallId) {
+            dispatch = recentDispatches[i];
+            break;
+          }
+        }
+      }
+      if (!dispatch && session?.lastSubagentDispatch && typeof session.lastSubagentDispatch === 'object') {
+        dispatch = session.lastSubagentDispatch;
+      }
+
+      const usedModel = clean(dispatch?.model || args.Model || args.model);
+      const role = dispatch?.role || (clean(args.TypeName).toLowerCase() === 'research' ? 'research' : 'self');
+      const agyEnum = Boolean(adapterFor(harness).enforcesSubagentModelEnum);
+      const isCustom = agyEnum && (dispatch ? Boolean(dispatch.isCustom) : isCustomSubagentModel(usedModel));
+
       if (usedModel && usedModel.toLowerCase() !== 'inherit' && isModelRoutingError(errText)) {
         const maskedReason = maskSecrets(errText).slice(0, 160);
         const now = Date.now();
+        let fallbackEntry = null;
+        let skippedDowngrade = false;
+
         updateSession(convId, (state) => {
-          state.routeFallback = {
-            active: true,
-            from: usedModel,
-            to: 'inherit',
-            reason: maskedReason,
-            at: now,
-          };
+          const existingLevel = state.routeFallback?.active ? Number(state.routeFallback.level || 0) : 0;
+          if (isCustom && existingLevel >= 2) {
+            skippedDowngrade = true;
+            return state;
+          }
+          fallbackEntry = isCustom
+            ? {
+                active: true,
+                level: 1,
+                scope: 'interface',
+                role,
+                from: usedModel,
+                to: level1FallbackModel(role),
+                reason: maskedReason,
+                at: now,
+              }
+            : {
+                active: true,
+                level: 2,
+                role,
+                from: usedModel,
+                to: 'inherit',
+                reason: maskedReason,
+                at: now,
+              };
+          state.routeFallback = fallbackEntry;
           return state;
         });
-        updateRuntimeStatus({
-          routeFallback: {
-            active: true,
+
+        if (!skippedDowngrade && fallbackEntry) {
+          updateRuntimeStatus({
+            routeFallback: {
+              ...fallbackEntry,
+              conv: String(convId).slice(0, 8),
+            },
+          });
+          logDecision({
+            hook: 'post-tool-use',
+            action: 'route-fallback',
+            mode,
+            level: fallbackEntry.level,
+            role,
             from: usedModel,
-            to: 'inherit',
-            reason: maskedReason,
-            conv: String(convId).slice(0, 8),
-            at: now,
-          },
-        });
-        logDecision({
-          hook: 'post-tool-use',
-          action: 'route-fallback',
-          mode,
-          from: usedModel,
-          to: 'inherit',
-          reason: errText.slice(0, 120),
-        });
-        recordMetric({ routeFallbacks: 1 }, { convId });
-        if (harness === 'claude' || harness === 'codex') {
-          additionalContext = `[${BRAND_NAME}] 子代理模型路由 (${usedModel}) 失败，已自动回退为 inherit（继承主会话模型），请直接重试派单。`;
+            to: fallbackEntry.to,
+            reason: errText.slice(0, 120),
+          });
+          recordMetric({ routeFallbacks: 1 }, { convId });
+          if (harness === 'claude' || harness === 'codex') {
+            additionalContext = fallbackEntry.level === 1
+              ? `[${BRAND_NAME}] 子代理自定义模型路由 (${usedModel}) 不被当前派单接口支持，已自动降级为标准枚举 \`${fallbackEntry.to}\`（${role} 角色），请直接重试派单。`
+              : `[${BRAND_NAME}] 子代理模型路由 (${usedModel}) 失败，已自动回退为 inherit（继承主会话模型），请直接重试派单。`;
+          }
         }
       }
     }

@@ -59,8 +59,8 @@ The plugin entry uses `source: local` relative to the Git snapshot. CLI marketpl
 
 The `codex-marketplace` branch is published automatically when a stable Release workflow runs:
 
-    git tag v1.0.0
-    git push origin v1.0.0
+    git tag v1.0.1
+    git push origin v1.0.1
 
 The Release workflow verifies tag/manifest agreement, creates or updates the GitHub Release, then publishes the already-built Codex ZIP contents to `codex-marketplace`. Drafts and prereleases are excluded. Publication is serialized, skips equal or older versions, allows transitioning legacy `pro-flash-orchestrator` / `pro-flash-local` branch contents to `batonhook` / `batonhook-local`, and uses a normal fast-forward push so concurrent newer releases cannot be overwritten. Generated marketplace contents are not committed to `main`.
 

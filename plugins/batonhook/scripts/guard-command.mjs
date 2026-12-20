@@ -51,7 +51,7 @@ const DUMP_BYTES = 400 * 1024;
 const MAX_READ_SPAN = 150;
 const BUILD_LOCK_TTL_MS = 60 * 1000;
 const DEFAULT_BUILD_LOCK_WAIT_MS = 20000;
-const PROTECTED_STATE_RE = /\b(?:mode\.json|bypass-turn\.json|fanout-settings\.json)\b/i;
+const PROTECTED_STATE_RE = /\b(?:mode\.json|bypass-turn\.json|fanout-settings\.json|task-tier\.json|orchestrator-mode\.json|worker-settings\.json|subagent-routing\.json)\b/i;
 const UNBOUNDED_READERS = /(?:^|[;&|]\s*|\$\w+\s*=\s*|\(\s*)(cat|type|Get-Content|gc|more|less)\b/i;
 const DOTNET_READERS = /\[(?:System\.)?IO\.File\]::(ReadAllText|ReadAllLines|ReadAllBytes|ReadLines)\s*\(\s*(\([^\)]+\)|"[^"]+"|'[^']+'|[^,)\s]+)/i;
 const BOUNDED_FLAG = /(^|\s)-(TotalCount|Tail|First|Last|Head)\b/i;

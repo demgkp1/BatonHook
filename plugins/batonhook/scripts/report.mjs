@@ -12,9 +12,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BRAND_NAME } from './env.mjs';
-import { STATE_DIR, LOG_FILE } from './lib.mjs';
+import { STATE_DIR, LOG_FILE, isHeliumModel } from './lib.mjs';
 
 export { STATE_DIR, LOG_FILE };
+
+export const MODEL_UNIT_PRICE = Object.freeze({
+  'gemini-4-hydrogen': 1.0,
+  'gemini-helium': 1.0,
+  flash: 1.0,
+  flash_lite: 0.5,
+  'gemini-4-neon': 3.0,
+  'gemini-4-argon': 3.0,
+  'gemini-4-carbon': 3.0,
+  pro: 3.0,
+});
+
+/**
+ * Resolve normalized billing unit price for a model name/slug.
+ */
+export function modelUnitPrice(modelName) {
+  const name = String(modelName || '').trim();
+  if (!name) return 1.0;
+  if (isHeliumModel(name)) return 1.0;
+  if (/hydrogen/i.test(name)) return 1.0;
+  if (/flash[_\s-]?lite/i.test(name)) return 0.5;
+  if (/flash/i.test(name)) return 1.0;
+  if (/neon|argon|carbon|\bpro\b/i.test(name)) return 3.0;
+  return 1.0;
+}
 
 export function readLines(file) {
   try {
