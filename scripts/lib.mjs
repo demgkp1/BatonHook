@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shared helpers for BatonHook (v1.0.0) hooks.
+ * Shared helpers for BatonHook (v1.0.1) hooks.
  *
  * Design rules:
  *  - Hook reads fail safely. An explicit settings save must instead surface
@@ -66,7 +66,8 @@ export const STATE_DIR = explicitStateDir
   : path.join(PLUGIN_DIR, '.state');
 // PLUGIN_DATA is not reliably shared with sidecars. This per-user AGY data
 // location survives install replacement and works with a read-only plugin.
-const PANEL_SETTINGS_FILE = path.join(explicitStateDir ? STATE_DIR : AGY_DATA_DIR, 'worker-settings.json');
+export const PANEL_SETTINGS_FILE = path.join(explicitStateDir ? STATE_DIR : AGY_DATA_DIR, 'worker-settings.json');
+export const SUBAGENT_ROUTING_FILE = path.join(explicitStateDir ? STATE_DIR : AGY_DATA_DIR, 'subagent-routing.json');
 export const SESSION_DIR = path.join(STATE_DIR, 'sessions');
 export const LOG_FILE = path.join(STATE_DIR, 'decisions.jsonl');
 export const SPAWN_FILE = path.join(STATE_DIR, 'last_spawn.json');
@@ -604,8 +605,61 @@ export function readUpdateNotice(payload = CTX, {
 }
 
 export const INVOCABLE_SUBAGENT_MODELS = new Set(['flash_lite', 'flash', 'pro', 'inherit']);
+export const CUSTOM_MODEL_SLUG_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/i;
+export const EXPERIMENTAL_MODEL_PRESETS = Object.freeze([
+  'gemini-helium-high',
+  'gemini-helium-medium',
+  'gemini-4-hydrogen-high',
+]);
+
+export function isCustomSubagentModel(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(lower)) return false;
+  return CUSTOM_MODEL_SLUG_RE.test(trimmed);
+}
+
+export function isValidSubagentModelValue(value) {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  return lower === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(lower) || CUSTOM_MODEL_SLUG_RE.test(trimmed);
+}
+
+export function normalizeSubagentModelValue(value) {
+  if (!isValidSubagentModelValue(value)) return '';
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(lower)) return lower;
+  return trimmed;
+}
+
+export function level1FallbackModel(role) {
+  return String(role || '').trim().toLowerCase() === 'research' ? 'flash_lite' : 'flash';
+}
 
 const isPanelModel = (model) => model === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(model);
+
+function writeJsonAtomic(filePath, data) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  // Unlike best-effort hook telemetry, settings must NEVER fall back to an
+  // in-place copy/write. Readers see either the old or the complete new setting.
+  const tmp = `${filePath}.${randomUUID()}.tmp`;
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, JSON.stringify(data, null, 2) + '\n', 'utf8');
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, filePath);
+  } catch (error) {
+    try { fs.unlinkSync(tmp); } catch { /* preserve the original error */ }
+    throw error;
+  }
+}
 
 function checkedPanelSettings(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value) ||
@@ -634,22 +688,40 @@ export function readPanelSettings() {
 
 export function writePanelSettings(value) {
   const settings = checkedPanelSettings(value);
-  fs.mkdirSync(path.dirname(PANEL_SETTINGS_FILE), { recursive: true, mode: 0o700 });
-  // Unlike best-effort hook telemetry, settings must NEVER fall back to an
-  // in-place copy/write. Readers see either the old or the complete new setting.
-  const tmp = `${PANEL_SETTINGS_FILE}.${randomUUID()}.tmp`;
-  const fd = fs.openSync(tmp, 'wx', 0o600);
-  try {
-    try {
-      fs.writeFileSync(fd, JSON.stringify(settings, null, 2) + '\n', 'utf8');
-      fs.fsyncSync(fd);
-    } finally { fs.closeSync(fd); }
-    fs.renameSync(tmp, PANEL_SETTINGS_FILE);
-  } catch (error) {
-    try { fs.unlinkSync(tmp); } catch { /* preserve the original error */ }
-    throw error;
-  }
+  writeJsonAtomic(PANEL_SETTINGS_FILE, settings);
   return settings;
+}
+
+export function checkedSubagentRouting(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value) ||
+      Reflect.ownKeys(value).length !== 2 ||
+      !Object.hasOwn(value, 'researchModel') || !Object.hasOwn(value, 'workerModel')) {
+    throw new TypeError('Expected exactly two subagent routing fields: researchModel and workerModel');
+  }
+  const researchModel = normalizeSubagentModelValue(value.researchModel);
+  const workerModel = normalizeSubagentModelValue(value.workerModel);
+  if (!researchModel || !workerModel) {
+    throw new TypeError('Subagent routing model must be auto, flash_lite, flash, pro, inherit, or a valid model slug');
+  }
+  return { researchModel, workerModel };
+}
+
+export function readSubagentRouting() {
+  try {
+    const file = resolveSettingsReadFile(SUBAGENT_ROUTING_FILE, 'subagent-routing.json', 'antigravity');
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return checkedSubagentRouting(saved);
+  } catch {
+    const legacy = readPanelSettings();
+    const fallback = legacy.model !== 'auto' ? legacy.model : 'auto';
+    return { researchModel: fallback, workerModel: fallback };
+  }
+}
+
+export function writeSubagentRouting(value) {
+  const routing = checkedSubagentRouting(value);
+  writeJsonAtomic(SUBAGENT_ROUTING_FILE, routing);
+  return routing;
 }
 
 function validAntigravitySubagentModel(value) {
@@ -658,12 +730,21 @@ function validAntigravitySubagentModel(value) {
   return INVOCABLE_SUBAGENT_MODELS.has(normalized) ? normalized : '';
 }
 
+function validAntigravityConfiguredModel(value) {
+  if (typeof value !== 'string') return '';
+  const normalized = normalizeSubagentModelValue(value);
+  if (!normalized || normalized === 'auto') return '';
+  return normalized;
+}
+
 function roleModelEnv(role, env = process.env) {
   return (role === 'research' ? readBatonEnv('RESEARCH_MODEL', { env }) : role === 'self' ? readBatonEnv('SELF_MODEL', { env }) : '') || '';
 }
 
 function agyEnvOverride(role, env = process.env) {
-  return validAntigravitySubagentModel(roleModelEnv(role, env)) || validAntigravitySubagentModel(readBatonEnv('WORKER_MODEL', { env })) || null;
+  return validAntigravityConfiguredModel(roleModelEnv(role, env)) ||
+    validAntigravityConfiguredModel(readBatonEnv('WORKER_MODEL', { env })) ||
+    null;
 }
 
 // Read-only role overrides. Neither the shared preference nor the
@@ -677,16 +758,28 @@ export function economicAgyModel(payload) {
   return modelNames(payload).some((name) => /hydrogen/i.test(name)) ? 'inherit' : 'flash';
 }
 
-function configuredAgyModel(role, payload, env = process.env) {
+export function resolveAgySubagentTarget(role, payload = CTX, env = process.env) {
   const envOverride = agyEnvOverride(role, env);
-  if (envOverride) return envOverride;
-  const { model } = readPanelSettings();
-  if (model !== 'auto') return model;
+  if (envOverride) {
+    return { model: envOverride, isCustom: isCustomSubagentModel(envOverride), source: 'env' };
+  }
+  const routing = readSubagentRouting();
+  const picked = role === 'research' ? routing.researchModel : routing.workerModel;
+  if (picked && picked !== 'auto') {
+    return { model: picked, isCustom: isCustomSubagentModel(picked), source: 'panel' };
+  }
   const hydrogenId = readBatonEnv('HYDROGEN_ID', { env });
   const hydrogen = hydrogenId && readCapabilities(payload).hasHydrogen === true
     ? validAntigravitySubagentModel(hydrogenId)
     : '';
-  return hydrogen || economicAgyModel(payload);
+  if (hydrogen) {
+    return { model: hydrogen, isCustom: false, source: 'hydrogen-id' };
+  }
+  return { model: economicAgyModel(payload), isCustom: false, source: 'auto' };
+}
+
+function configuredAgyModel(role, payload, env = process.env) {
+  return resolveAgySubagentTarget(role, payload, env).model;
 }
 
 export function userAllowsAgyPro(payload) {
@@ -713,12 +806,24 @@ const WORKER_MARKER_RE = /\[(?:BATON-WORKER|BATON-CONTRACT|FLASH-WORKER|PRO-CONT
 const WORKER_PREFIX_RE = /^\s*\[(?:BATON-WORKER|BATON-CONTRACT|FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/;
 const WORKER_APPEND_RE = /\n\n\[(?:BATON-CONTRACT|PRO-CONTRACT|ARGON-CONTRACT)\]\s+(?:汇报仅限结构化摘要|【深度研报契约】|【并发调研契约】|完成后仅回复四列表格|保持紧凑回报)/;
 
+export const HELIUM_MODEL_RE = /gemini[-\s]+(?:4[-\s]+)?helium\b/i;
+
+export function isHeliumModel(value) {
+  return typeof value === 'string' && HELIUM_MODEL_RE.test(value);
+}
+
 function modelNames(payload) {
   return [payload?.modelName, payload?.model].filter((name) => typeof name === 'string' && name.trim());
 }
 
 function hasGemini4Model(payload) {
   return modelNames(payload).some((name) => /neon|argon|carbon|hydrogen|orchestrator/i.test(name));
+}
+
+export function isLightMainModel(payload) {
+  const names = modelNames(payload);
+  return names.some((name) => isHeliumModel(name)) ||
+    (names.some((name) => /flash/i.test(name)) && !hasGemini4Model(payload));
 }
 
 // Unlike isSubAgent(), this role check never persists identity. Capability
@@ -742,7 +847,7 @@ function capabilityStrategy(payload, capabilities) {
       modelNames(payload).some((name) => /hydrogen/i.test(name)) &&
       !capabilitySubagent(payload)) return 'hydrogen-main';
   if ((payload?._harness || detectHarness(payload)) === 'antigravity' &&
-      modelNames(payload).some((name) => /flash/i.test(name)) && !hasGemini4Model(payload) &&
+      isLightMainModel(payload) &&
       !capabilitySubagent(payload)) return 'flash-main-relaxed';
   return capabilities.hasHydrogen ? 'hydrogen-worker' : 'flash-fallback';
 }
@@ -1211,7 +1316,7 @@ export function detectNativeOrchestrator(payload, state = null, { isNewUserTurn 
       isNewUserTurn &&
       rawModel &&
       !/^auto$/i.test(rawModel) &&
-      !/(?:^|[^a-z])(?:hydrogen|flash|sonnet|haiku|mini)(?:$|[^a-z])/i.test(rawModel)
+      !/(?:^|[^a-z])(?:hydrogen|helium|flash|sonnet|haiku|mini)(?:$|[^a-z])/i.test(rawModel)
     ) {
       return { active: false, source: 'none', model: rawModel, policy };
     }
@@ -1726,9 +1831,19 @@ export function ensureStateDir() {
   }
 }
 
+export const PROTECTED_STATE_FILES = Object.freeze([
+  'mode.json',
+  'bypass-turn.json',
+  'fanout-settings.json',
+  'task-tier.json',
+  'orchestrator-mode.json',
+  'worker-settings.json',
+  'subagent-routing.json',
+]);
+
 export function isProtectedStateFile(filePath) {
   const base = basenameOf(filePath);
-  return base === 'mode.json' || base === 'bypass-turn.json' || base === 'fanout-settings.json';
+  return PROTECTED_STATE_FILES.includes(base);
 }
 
 const DISARMED_BYPASS_TURN = Object.freeze({

@@ -14,6 +14,7 @@ import {
 import {
   CAPABILITIES_FILE,
   DEFAULT_FANOUT_SAFETY_CAP,
+  EXPERIMENTAL_MODEL_PRESETS,
   FANOUT_PANEL_CHOICES,
   INVOCABLE_SUBAGENT_MODELS,
   ORCHESTRATOR_MODE_CHOICES,
@@ -27,17 +28,21 @@ import {
   clearRouteFallbackStatus,
   currentMode,
   inspectLocks,
+  isValidSubagentModelValue,
+  normalizeSubagentModelValue,
   panelModelOverrides,
   readBypassTurn,
   readFanoutSetting,
   readOrchestratorModeSetting,
   readPanelSettings,
   readRuntimeStatus,
+  readSubagentRouting,
   readTaskTierSetting,
   resolveFanoutCap,
   writeFanoutSetting,
   writeOrchestratorModeSetting,
   writePanelSettings,
+  writeSubagentRouting,
   writeTaskTierSetting,
 } from '../../scripts/lib.mjs';
 import * as reportMod from '../../scripts/report.mjs';
@@ -109,6 +114,8 @@ function emptyTelemetry(days = 7) {
 const installed = {
   readPanelSettings,
   writePanelSettings,
+  readSubagentRouting,
+  writeSubagentRouting,
   readTaskTierSetting,
   writeTaskTierSetting,
   readFanoutSetting,
@@ -330,9 +337,10 @@ function normalizeMaxFanout(value) {
 }
 
 function checkSettingsPayload(data) {
-  const allowed = new Set(['csrfToken', 'model', 'taskTier', 'orchestratorMode', 'maxFanout']);
+  const allowed = new Set(['csrfToken', 'model', 'researchModel', 'workerModel', 'taskTier', 'orchestratorMode', 'maxFanout']);
   const keys = Object.keys(data);
-  if (!Object.hasOwn(data, 'csrfToken') || !Object.hasOwn(data, 'model') || !keys.every(k => allowed.has(k))) {
+  const hasAnyModel = Object.hasOwn(data, 'model') || Object.hasOwn(data, 'researchModel') || Object.hasOwn(data, 'workerModel');
+  if (!Object.hasOwn(data, 'csrfToken') || !hasAnyModel || !keys.every(k => allowed.has(k))) {
     reject(400, 'INVALID_PAYLOAD', '请求字段无效。');
   }
 }
@@ -346,6 +354,8 @@ function panelHandler({ preview, uiToken, actions }) {
   const resolvedActions = {
     ...installed,
     ...actions,
+    readSubagentRouting: actions?.readSubagentRouting ?? installed.readSubagentRouting,
+    writeSubagentRouting: actions?.writeSubagentRouting ?? installed.writeSubagentRouting,
     readTaskTierSetting: actions?.readTaskTierSetting ?? installed.readTaskTierSetting,
     writeTaskTierSetting: actions?.writeTaskTierSetting ?? installed.writeTaskTierSetting,
     readFanoutSetting: actions?.readFanoutSetting ?? installed.readFanoutSetting,
@@ -364,6 +374,7 @@ function panelHandler({ preview, uiToken, actions }) {
   };
   const csrfToken = randomBytes(32).toString('base64url');
   let memorySettings;
+  let memorySubagentRouting = { researchModel: 'auto', workerModel: 'auto' };
   let previewTaskTier = 'auto';
   let previewMaxFanout = 'auto';
   let previewOrchestratorMode = 'coexist';
@@ -413,9 +424,10 @@ function panelHandler({ preview, uiToken, actions }) {
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       if ([...query.keys()].some(k => k !== 'token') || query.getAll('token').length > 1) reject(400, 'INVALID_QUERY', '接口不接受查询参数。');
       if (method === 'GET') {
-        const [install, panelSettings, taskTierSetting, overrides, runtime, updateCheck, runtimeStatus] = await Promise.all([
+        const [install, panelSettings, subagentRouting, taskTierSetting, overrides, runtime, updateCheck, runtimeStatus] = await Promise.all([
           inspect(),
           memorySettings ?? resolvedActions.readPanelSettings(),
+          preview ? { ...memorySubagentRouting } : resolvedActions.readSubagentRouting(),
           preview ? { tier: previewTaskTier } : resolvedActions.readTaskTierSetting(),
           resolvedActions.panelModelOverrides(),
           readRuntimeInfo(preview),
@@ -473,6 +485,8 @@ function panelHandler({ preview, uiToken, actions }) {
         json(res, 200, {
           version: install.version || PLUGIN_VERSION,
           settings,
+          subagentRouting,
+          experimentalModelPresets: EXPERIMENTAL_MODEL_PRESETS,
           overrides: resolvedOverrides,
           maxFanout,
           effectiveFanoutCap: fanoutInfo.cap,
@@ -502,12 +516,17 @@ function panelHandler({ preview, uiToken, actions }) {
       if (!matchesSecret(data.csrfToken, csrfToken)) reject(403, 'INVALID_CSRF', '面板令牌无效，请刷新后重试。');
       if (path === '/api/settings') {
         checkSettingsPayload(data);
-        const { model } = data;
+        const hasModel = Object.hasOwn(data, 'model');
+        const hasResearchModel = Object.hasOwn(data, 'researchModel');
+        const hasWorkerModel = Object.hasOwn(data, 'workerModel');
+        const hasSubagentRouting = hasResearchModel || hasWorkerModel;
         const hasTaskTier = Object.hasOwn(data, 'taskTier');
         const hasOrchMode = Object.hasOwn(data, 'orchestratorMode');
         const hasMaxFanout = Object.hasOwn(data, 'maxFanout');
         const normalizedMaxFanout = hasMaxFanout ? normalizeMaxFanout(data.maxFanout) : null;
-        if (model !== 'auto' && !INVOCABLE_SUBAGENT_MODELS.has(model)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
+        if (hasModel && data.model !== 'auto' && !INVOCABLE_SUBAGENT_MODELS.has(data.model)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
+        if (hasResearchModel && !isValidSubagentModelValue(data.researchModel)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
+        if (hasWorkerModel && !isValidSubagentModelValue(data.workerModel)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
         if (hasTaskTier && (typeof data.taskTier !== 'string' || !TASK_TIER_CHOICES.includes(data.taskTier))) reject(400, 'INVALID_TASK_TIER', '未知的任务规模档位。');
         if (hasOrchMode && (typeof data.orchestratorMode !== 'string' || !ORCHESTRATOR_MODE_CHOICES.includes(data.orchestratorMode))) {
           reject(400, 'INVALID_ORCHESTRATOR_MODE', '未知的原生编排共存策略。');
@@ -516,16 +535,48 @@ function panelHandler({ preview, uiToken, actions }) {
           reject(400, 'INVALID_MAX_FANOUT', '未知的单批并发上限。');
         }
         let settings;
+        let subagentRouting;
         let savedOrchestratorMode;
         if (preview) {
-          memorySettings = { model };
+          if (hasSubagentRouting) {
+            memorySubagentRouting = {
+              researchModel: hasResearchModel ? normalizeSubagentModelValue(data.researchModel) : memorySubagentRouting.researchModel,
+              workerModel: hasWorkerModel ? normalizeSubagentModelValue(data.workerModel) : memorySubagentRouting.workerModel,
+            };
+          } else {
+            memorySettings = { model: data.model };
+          }
           if (hasTaskTier) previewTaskTier = data.taskTier;
           if (hasOrchMode) previewOrchestratorMode = data.orchestratorMode;
           if (hasMaxFanout) previewMaxFanout = normalizedMaxFanout;
-          settings = { model, taskTier: previewTaskTier };
+          subagentRouting = { ...memorySubagentRouting };
+          const alignedModel = hasSubagentRouting
+            ? ((subagentRouting.workerModel === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(subagentRouting.workerModel))
+              ? subagentRouting.workerModel
+              : (memorySettings?.model ?? (hasModel ? data.model : 'auto')))
+            : data.model;
+          settings = { model: alignedModel, taskTier: previewTaskTier };
           if (hasOrchMode) savedOrchestratorMode = previewOrchestratorMode;
         } else {
-          const savedModel = await resolvedActions.writePanelSettings({ model });
+          let savedModelValue;
+          if (hasSubagentRouting) {
+            const currentRouting = await resolvedActions.readSubagentRouting();
+            const mergedRouting = {
+              researchModel: hasResearchModel ? normalizeSubagentModelValue(data.researchModel) : currentRouting.researchModel,
+              workerModel: hasWorkerModel ? normalizeSubagentModelValue(data.workerModel) : currentRouting.workerModel,
+            };
+            subagentRouting = await resolvedActions.writeSubagentRouting(mergedRouting);
+            if (subagentRouting.workerModel === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(subagentRouting.workerModel)) {
+              savedModelValue = subagentRouting.workerModel;
+            } else {
+              const existingPanel = await resolvedActions.readPanelSettings();
+              savedModelValue = existingPanel.model;
+            }
+          } else {
+            const savedModel = await resolvedActions.writePanelSettings({ model: data.model });
+            subagentRouting = await resolvedActions.readSubagentRouting();
+            savedModelValue = savedModel.model;
+          }
           const savedTier = hasTaskTier
             ? await resolvedActions.writeTaskTierSetting({ tier: data.taskTier })
             : await resolvedActions.readTaskTierSetting();
@@ -536,7 +587,7 @@ function panelHandler({ preview, uiToken, actions }) {
           if (hasMaxFanout) {
             await resolvedActions.writeFanoutSetting(normalizedMaxFanout);
           }
-          settings = { model: savedModel.model, taskTier: savedTier?.tier ?? 'auto' };
+          settings = { model: savedModelValue, taskTier: savedTier?.tier ?? 'auto' };
         }
         const fanoutSetting = preview
           ? { maxFanout: previewMaxFanout }
@@ -559,6 +610,7 @@ function panelHandler({ preview, uiToken, actions }) {
         const responseBody = {
           ok: true,
           settings,
+          subagentRouting,
           overrides: resolvedOverrides,
           maxFanout: normalizeMaxFanout(fanoutSetting?.maxFanout) ?? 'auto',
           effectiveFanoutCap: fanoutInfo.cap,

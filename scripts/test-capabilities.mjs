@@ -173,31 +173,46 @@ await test('Gemini 4 Neon main infers hasNeon and hasHydrogen with hydrogen-work
   }
   assert.equal(calls.length, 0);
 });
-await test('Hydrogen ACL uses legal flash by default and enforces INVOCABLE_SUBAGENT_MODELS enum protection',()=>{
+await test('Hydrogen ACL uses legal flash by default and enforces INVOCABLE_SUBAGENT_MODELS / slug protection',()=>{
   cache();
   assert.equal(lib.targetWorkerModel('antigravity','self',base('worker')),'flash');
-  // Host model IDs are not invoke_subagent tier aliases.
+  // PRO_HYDROGEN_ID strictly accepts only the 4 standard enum values; non-enum values fall back to flash/inherit.
   const hydrogenPayload = base('worker-h', {modelName:'Gemini 4 Hydrogen (Medium)'});
-  for(const nonEnum of ['auto','gemini-4-hydrogen-medium','custom-hydrogen','gemini-4-hydrogen']) {
-    process.env.PRO_HYDROGEN_ID=nonEnum;
-    assert.equal(lib.targetWorkerModel('antigravity','self',base('worker')),'flash');
-    assert.equal(lib.targetWorkerModel('antigravity','self',hydrogenPayload),'inherit');
+  try {
+    for(const nonEnum of ['auto','gemini-4-hydrogen-medium','custom-hydrogen','gemini-4-hydrogen']) {
+      process.env.PRO_HYDROGEN_ID=nonEnum;
+      assert.equal(lib.targetWorkerModel('antigravity','self',base('worker')),'flash');
+      assert.equal(lib.targetWorkerModel('antigravity','self',hydrogenPayload),'inherit');
+      process.env.PRO_HYDROGEN_ID='';
+    }
+    // PRO_SELF_MODEL passes through valid custom slugs and rejects invalid formats.
+    process.env.PRO_SELF_MODEL='gemini-4-hydrogen-medium';
+    assert.equal(lib.targetWorkerModel('antigravity','self',base('worker')),'gemini-4-hydrogen-medium');
+    assert.equal(lib.targetWorkerModel('antigravity','self',hydrogenPayload),'gemini-4-hydrogen-medium');
+    for(const invalid of ['auto','bad model','a','bad;slug']) {
+      process.env.PRO_SELF_MODEL=invalid;
+      assert.equal(lib.targetWorkerModel('antigravity','self',base('worker')),'flash');
+      assert.equal(lib.targetWorkerModel('antigravity','self',hydrogenPayload),'inherit');
+    }
+  } finally {
     process.env.PRO_HYDROGEN_ID='';
-    process.env.PRO_SELF_MODEL=nonEnum;
-    assert.equal(lib.targetWorkerModel('antigravity','self',base('worker')),'flash');
-    assert.equal(lib.targetWorkerModel('antigravity','self',hydrogenPayload),'inherit');
     process.env.PRO_SELF_MODEL='';
   }
 
   // Legal enum values take effect under antigravity
   const authorized=base('worker',{lastUserInput:'[FORCE-PRO] review'});
-  for(const legal of ['flash_lite','flash','pro','inherit']) {
-    process.env.PRO_HYDROGEN_ID=legal;
-    assert.equal(lib.targetWorkerModel('antigravity','self',authorized),legal);
-    assert.equal(lib.targetWorkerModel('antigravity','self',base('ordinary')),legal==='pro'?'flash':legal);
+  try {
+    for(const legal of ['flash_lite','flash','pro','inherit']) {
+      process.env.PRO_HYDROGEN_ID=legal;
+      assert.equal(lib.targetWorkerModel('antigravity','self',authorized),legal);
+      assert.equal(lib.targetWorkerModel('antigravity','self',base('ordinary')),legal==='pro'?'flash':legal);
+      process.env.PRO_HYDROGEN_ID='';
+      process.env.PRO_SELF_MODEL=legal;
+      assert.equal(lib.targetWorkerModel('antigravity','self',authorized),legal);
+      process.env.PRO_SELF_MODEL='';
+    }
+  } finally {
     process.env.PRO_HYDROGEN_ID='';
-    process.env.PRO_SELF_MODEL=legal;
-    assert.equal(lib.targetWorkerModel('antigravity','self',authorized),legal);
     process.env.PRO_SELF_MODEL='';
   }
 });
@@ -329,7 +344,15 @@ await test('task and common overrides preserve priority across harnesses',()=>{
       assert.equal(lib.targetWorkerModel(harness,'self'),'self');
       assert.equal(lib.targetWorkerModel(harness),'common');
     }
-    // In antigravity, non-enum strings are safely filtered out and fall back to flash/inherit
+    // In antigravity, valid custom slugs pass through preserving role > common priority
+    assert.equal(lib.targetWorkerModel('antigravity','research'),'research');
+    assert.equal(lib.targetWorkerModel('antigravity','self'),'self');
+    assert.equal(lib.targetWorkerModel('antigravity'),'common');
+  }
+  finally {for(const key of ['PRO_WORKER_MODEL','PRO_RESEARCH_MODEL','PRO_SELF_MODEL'])process.env[key]='';}
+  // Invalid slug formats safely fall back to flash
+  process.env.PRO_WORKER_MODEL='bad model';process.env.PRO_RESEARCH_MODEL='bad model';process.env.PRO_SELF_MODEL='bad model';
+  try {
     assert.equal(lib.targetWorkerModel('antigravity','research'),'flash');
     assert.equal(lib.targetWorkerModel('antigravity','self'),'flash');
     assert.equal(lib.targetWorkerModel('antigravity'),'flash');
@@ -434,15 +457,15 @@ await test('startup honors research and self overrides in injected parameters',(
   assert.match(message(out),/Model=\\"pro\\"/);
   assert.match(message(out),/Model=\\"flash\\"/);
   assert.equal(probeCount(),0);
-  // Non-enum override safely falls back to flash under antigravity without exposing invalid model enum
-  const fallback=hook('session-start.mjs',base('overrides-fallback'),{PRO_RESEARCH_MODEL:'flash',PRO_SELF_MODEL:'custom-hydrogen'});
-  assert(!message(fallback).includes('custom-hydrogen'));
+  // Invalid slug format safely falls back to flash under antigravity without exposing invalid model
+  const fallback=hook('session-start.mjs',base('overrides-fallback'),{PRO_RESEARCH_MODEL:'flash',PRO_SELF_MODEL:'custom hydrogen!'});
+  assert(!message(fallback).includes('custom hydrogen!'));
   assert.match(message(fallback),/Model=\\"flash\\"/);
   assert.equal(probeCount(),0);
 });
 await test('invalid PRO_SELF_MODEL falls back to valid PRO_WORKER_MODEL in antigravity',()=>{
   cache();
-  process.env.PRO_SELF_MODEL='invalid-tier';
+  process.env.PRO_SELF_MODEL='invalid tier!';
   process.env.PRO_WORKER_MODEL='pro';
   try {
     const payload=base('fallback-worker-card',{lastUserInput:'[FORCE-PRO]'});

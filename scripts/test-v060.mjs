@@ -140,13 +140,21 @@ await test('worker defaults and task override precedence are consistent',()=>{
       assert.equal(lib.targetWorkerModel(harness,'self'),'flash');
       assert.equal(lib.targetWorkerModel(harness),'common');
     }
-    // In antigravity, non-enum strings are safely filtered out and fall back to flash/inherit
-    assert.equal(lib.targetWorkerModel('antigravity','research'),'flash');
+    // In antigravity, valid custom slugs pass through while invalid format / auto fall back to flash/inherit
+    assert.equal(lib.targetWorkerModel('antigravity','research'),'hydrogen');
     assert.equal(lib.targetWorkerModel('antigravity','self'),'flash');
-    assert.equal(lib.targetWorkerModel('antigravity'),'flash');
+    assert.equal(lib.targetWorkerModel('antigravity'),'common');
     assert.equal(runtime.workerConfig(undefined,'research').workerModel,'hydrogen');
     assert.equal(runtime.workerConfig(undefined,'self').workerModel,'flash');
   } finally {for(const key of ['PRO_WORKER_MODEL','PRO_RESEARCH_MODEL','PRO_SELF_MODEL'])process.env[key]='';}
+  for(const invalid of ['invalid model','auto']) {
+    process.env.PRO_WORKER_MODEL=invalid;process.env.PRO_RESEARCH_MODEL=invalid;process.env.PRO_SELF_MODEL=invalid;
+    try {
+      assert.equal(lib.targetWorkerModel('antigravity','research'),'flash');
+      assert.equal(lib.targetWorkerModel('antigravity','self'),'flash');
+      assert.equal(lib.targetWorkerModel('antigravity'),'flash');
+    } finally {for(const key of ['PRO_WORKER_MODEL','PRO_RESEARCH_MODEL','PRO_SELF_MODEL'])process.env[key]='';}
+  }
   // Explicit Lite is role-local; a pro preference is not user authorization.
   process.env.PRO_RESEARCH_MODEL='flash_lite';process.env.PRO_SELF_MODEL='pro';
   try {

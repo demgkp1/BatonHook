@@ -13,6 +13,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pfo-panel-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const state = path.join(tmp, 'state');
 const file = path.join(state, 'worker-settings.json');
+const routingFile = path.join(state, 'subagent-routing.json');
 const tierFile = path.join(state, 'task-tier.json');
 const orchModeFile = path.join(state, 'orchestrator-mode.json');
 const fanoutFile = path.join(state, 'fanout-settings.json');
@@ -25,6 +26,13 @@ Object.assign(process.env, { PRO_STATE_DIR: state, ARGON_STATE_DIR: '', PRO_HARN
 const {
   readPanelSettings,
   writePanelSettings,
+  readSubagentRouting,
+  writeSubagentRouting,
+  checkedSubagentRouting,
+  isCustomSubagentModel,
+  isValidSubagentModelValue,
+  PROTECTED_STATE_FILES,
+  isProtectedStateFile,
   readTaskTierSetting,
   writeTaskTierSetting,
   readOrchestratorModeSetting,
@@ -44,6 +52,7 @@ beforeEach(() => {
   for (const key of envKeys) delete process.env[key];
   fs.mkdirSync(state, { recursive: true });
   fs.rmSync(file, { force: true });
+  fs.rmSync(routingFile, { force: true });
   fs.rmSync(tierFile, { force: true });
   fs.rmSync(orchModeFile, { force: true });
   fs.rmSync(fanoutFile, { force: true });
@@ -199,7 +208,7 @@ test('each invoke resolves valid role env > global env > shared panel model > en
   writePanelSettings(defaults);
   assert.equal(dispatched('self', 'flash_lite'), 'inherit');
   writePanelSettings(shared);
-  Object.assign(process.env, { PRO_RESEARCH_MODEL: 'broken-role', PRO_SELF_MODEL: ' FLASH_LITE ', PRO_WORKER_MODEL: 'flash' });
+  Object.assign(process.env, { PRO_RESEARCH_MODEL: 'broken role!', PRO_SELF_MODEL: ' FLASH_LITE ', PRO_WORKER_MODEL: 'flash' });
   assert.deepEqual(panelModelOverrides(), { research: 'flash', self: 'flash_lite' });
   assert.equal(dispatched('research', 'inherit'), 'flash');
   assert.equal(dispatched('self', 'inherit'), 'flash_lite');
@@ -353,4 +362,62 @@ test('a failed atomic rename for maxFanout throws, preserves the old setting and
   } finally { fs.renameSync = originalRename; }
   assert.equal(fs.readFileSync(fanoutFile, 'utf8'), previous);
   assert(!fs.readdirSync(state).some(name => name.endsWith('.tmp')));
+});
+
+test('subagentRouting supports atomic read/write, legacy worker-settings compatibility, slug validation, and S1 protection', () => {
+  assert.deepEqual(readSubagentRouting(), { researchModel: 'auto', workerModel: 'auto' });
+  assert(!fs.existsSync(routingFile));
+
+  // Legacy worker-settings.json read-only echo compatibility
+  writePanelSettings({ model: 'flash_lite' });
+  const legacySnapshot = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(readSubagentRouting(), { researchModel: 'flash_lite', workerModel: 'flash_lite' });
+  assert(!fs.existsSync(routingFile));
+  assert.equal(fs.readFileSync(file, 'utf8'), legacySnapshot);
+
+  // Write per-role custom slugs without mutating worker-settings.json
+  const custom = { researchModel: 'gemini-helium-medium', workerModel: 'gemini-helium-high' };
+  assert.deepEqual(writeSubagentRouting(custom), custom);
+  assert.deepEqual(JSON.parse(fs.readFileSync(routingFile, 'utf8')), custom);
+  assert.deepEqual(readSubagentRouting(), custom);
+  assert.equal(fs.readFileSync(file, 'utf8'), legacySnapshot);
+
+  // Atomic rename failure preserves previous subagent-routing.json and cleans up temp file
+  const previousRouting = fs.readFileSync(routingFile, 'utf8');
+  const error = Object.assign(new Error('simulated failed rename'), { code: 'EPERM' });
+  const originalRename = fs.renameSync;
+  try {
+    fs.renameSync = () => { throw error; };
+    assert.throws(() => writeSubagentRouting({ researchModel: 'flash', workerModel: 'flash' }), e => e === error);
+  } finally { fs.renameSync = originalRename; }
+  assert.equal(fs.readFileSync(routingFile, 'utf8'), previousRouting);
+  assert(!fs.readdirSync(state).some(name => name.endsWith('.tmp')));
+
+  // Slug format validation
+  for (const valid of ['gemini-helium-high', 'gemini-4-hydrogen-high', 'custom_slug.v1', 'a'.repeat(64)]) {
+    assert.equal(isValidSubagentModelValue(valid), true, valid);
+    assert.equal(isCustomSubagentModel(valid), true, valid);
+  }
+  const previousText = fs.readFileSync(routingFile, 'utf8');
+  for (const bad of [null, [], {}, { researchModel: 'flash' }, { researchModel: 'flash', workerModel: 'flash', extra: 1 },
+    { researchModel: 'bad model', workerModel: 'flash' }, { researchModel: 'a', workerModel: 'flash' },
+    { researchModel: 'bad;cmd', workerModel: 'flash' }, { researchModel: 'x'.repeat(65), workerModel: 'flash' },
+    { researchModel: 'flash', workerModel: '' }, { researchModel: 'flash', workerModel: 123 }]) {
+    assert.throws(() => checkedSubagentRouting(bad), TypeError);
+    assert.throws(() => writeSubagentRouting(bad), TypeError);
+    assert.equal(fs.readFileSync(routingFile, 'utf8'), previousText);
+  }
+
+  // Damaged subagent-routing.json falls back cleanly to worker-settings.json / auto
+  for (const damaged of ['{broken', 'null', '[]', '{}', '{"researchModel":"bad model","workerModel":"flash"}']) {
+    fs.writeFileSync(routingFile, damaged);
+    assert.deepEqual(readSubagentRouting(), { researchModel: 'flash_lite', workerModel: 'flash_lite' });
+  }
+
+  // S1 protection covers all 7 protected state files including subagent-routing.json
+  for (const protectedName of ['mode.json', 'bypass-turn.json', 'fanout-settings.json', 'task-tier.json', 'orchestrator-mode.json', 'worker-settings.json', 'subagent-routing.json']) {
+    assert.equal(PROTECTED_STATE_FILES.includes(protectedName), true, protectedName);
+    assert.equal(isProtectedStateFile(path.join(state, protectedName)), true, protectedName);
+  }
+  assert.equal(isProtectedStateFile(path.join(state, 'capabilities.json')), false);
 });

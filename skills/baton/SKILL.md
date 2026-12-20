@@ -1,12 +1,12 @@
 ---
 name: baton
 description: >-
-  启用 BatonHook v1.0.0「旗舰主控架构师 + 轻量并发助手」全场景通用分流工作流，支持多平台适配器契约（Antigravity/Claude/Codex L2、Cursor L1、通用 L0 Skill 包）、模型自主并发与安全硬顶、S/M/L/XL 任务规模动态配额、原生 Orchestrator 共存与降摩擦三件套。Whenever the task involves reading >=3 files, exploring an unfamiliar codebase, debugging/fixing multi-file issues, code review, refactoring, writing tests, or building any feature/script/UI/backend/algorithm (>50 lines or >=2 files), use this workflow to delegate exploration and implementation to lightweight workers. 派单契约由 Hook 自动注入（[BATON-CONTRACT]）。
+  启用 BatonHook v1.0.1「旗舰主控架构师 + 轻量并发助手」全场景通用分流工作流，支持多平台适配器契约（Antigravity/Claude/Codex L2、Cursor L1、通用 L0 Skill 包）、模型自主并发与安全硬顶、S/M/L/XL 任务规模动态配额、原生 Orchestrator 共存与降摩擦三件套。Whenever the task involves reading >=3 files, exploring an unfamiliar codebase, debugging/fixing multi-file issues, code review, refactoring, writing tests, or building any feature/script/UI/backend/algorithm (>50 lines or >=2 files), use this workflow to delegate exploration and implementation to lightweight workers. 派单契约由 Hook 自动注入（[BATON-CONTRACT]）。
 ---
 
-# `/baton` (v1.0.0)：主控标杆 + 轻量助手并发工作流
+# `/baton` (v1.0.1)：主控标杆 + 轻量助手并发工作流
 
-> 原 `/flash-dev` 保留为兼容别名。模型路由、防嵌套、写入与切片守门均由 Hook 兜底。Hook 根据启动探测结果、主模型与任务配置自动路由最佳可用 Worker：自动路由时 `Hydrogen` 主会话使用 `Model="inherit"`，`Gemini 4 Neon`/`Argon`/`Carbon` 等其他主会话默认使用 `Model="flash"`（High）。派单后静默等待，严禁 `manage_subagents` 轮询。BatonHook `v1.0.0` 在 `v0.9.2` 模型自主并发（默认安全硬顶 10，最高 16）、原生 Orchestrator 粘性双策略共存（`coexist` / `lite-full`）、降摩擦三件套、`PostToolUse` 路由自愈、Shell 旁路治理与并发构建锁（20s）及多平台 `L2/L1/L0` 适配器的基础上，完成正式品牌升级，统一采用 `BATON_*` 环境变量前缀（向下兼容 `PRO_*` / `ARGON_*`）与四平台旧版自动迁移清理。
+> 原 `/flash-dev` 保留为兼容别名。模型路由、防嵌套、写入与切片守门均由 Hook 兜底。Hook 根据启动探测结果、主模型与任务配置自动路由最佳可用 Worker：自动路由时 `Hydrogen` 主会话使用 `Model="inherit"`，`Gemini 4 Neon`/`Argon`/`Carbon` 等其他主会话默认使用 `Model="flash"`（High）。派单后静默等待，严禁 `manage_subagents` 轮询。BatonHook `v1.0.1` 在 `v0.9.2` 模型自主并发（默认安全硬顶 10，最高 16）、原生 Orchestrator 粘性双策略共存（`coexist` / `lite-full`）、降摩擦三件套、`PostToolUse` 路由自愈、Shell 旁路治理与并发构建锁（20s）及多平台 `L2/L1/L0` 适配器的基础上，完成正式品牌升级，统一采用 `BATON_*` 环境变量前缀（向下兼容 `PRO_*` / `ARGON_*`）与四平台旧版自动迁移清理。
 
 ## 1. 三明治协同四步法
 
@@ -18,28 +18,28 @@ description: >-
 ## 原生 Orchestrator、共存模式与终审额度
 
 `Orchestrator (Neon)` / `Orchestrator (Argon)`（`modelName` / `model` 匹配 `/orchestrator/i`）或 `BATON_NATIVE_ORCHESTRATOR=1`（兼容 `PRO_*`）启用原生编排共存（支持会话粘性，可在面板或通过 `BATON_ORCHESTRATOR_MODE` 切换 `coexist` / `lite-full`）：
-- **`coexist`（默认，共存增强）**：放行主控写码、原生模型路由与多批次派发，同时保留探索期 `research` 卸载（主控读配额仍生效）、大文件切片防洪、并行文件互斥锁、死循环熔断与并发构建管控。
+- **`coexist`（默认，共存增强）**：放行主控写码、原生模型路由与多批次派发，同时保留探索期 `research` 读卸载（主控读配额仍生效）、大文件切片防洪、并行文件互斥锁、死循环熔断与并发构建管控。如需今天立即强制使用 **Gemini Helium** 写代码，可在 AGY `Orchestrator Settings` 将 Executor 设为 **Gemini Helium**，配合 `coexist` 模式同时保留探索卸载、文件互斥锁、熔断器与 ROI 统计。
 - **`lite-full`（全豁免轻量模式）**：额外豁免主控读取配额拦截与数量漂移催派；超大文件切片、防嵌套、禁轮询、派单契约、命令守门和子代理文件互斥锁继续生效。
 
 会话初始为 `explore`。每次放行 `self` 派单进入 `audit` 并增加 2 次切片额度，上限为当前档位动态 `auditCap`（`max(档位基线, fanoutCap * 2)`，默认安全硬顶 10 下为 20）；明确起止行号且 ≤80 行时优先消耗额度，支持跨文件连读抽检。子代理完成后的 Audit 唤醒保留阶段与额度，普通新用户轮次重置；额度耗尽后恢复普通读取配额。
 
 - **事前配额预警与胶水小 Diff 豁免**：`PreInvocation` 在直读/直改配额满额时注入 `[BUDGET FULL]` 预警，引导附带 `[SHARED-BRIEF]` 扇出外派；非高危路径单文件微小胶水改动（默认单文件/累计 ≤15 行、最多 2 个胶水文件，可通过 `BATON_GLUE_MAX_LINES` / `BATON_GLUE_MAX_FILES` / `BATON_GLUE_ALLOWLIST` 调节，兼容 `PRO_*`）不计入连续直改上限。
-- **`[DIRECT]` 单轮逃生阀与 S1 状态保护**：用户原话含 `[DIRECT]` 或面板武装单轮旁路（`bypass-turn.json`）时，仅本轮放行主控直读/直改配额，大文件防洪与 S1 安全保护仍有效；`mode.json`、`bypass-turn.json` 与 `fanout-settings.json` 均受 S1 物理保护，禁止任何工具或命令修改。
-- **运行时路由自愈与命令/构建管控**：`PostToolUse` 捕获子代理因无效/不可用模型导致的路由错误时自动写入 `routeFallback`，后续派单自动回退 `inherit`。父子会话保留脱敏命令记录并追踪真实 `exitOk`；`PreToolUse` 放行不等于执行成功，四列表格仍须提供真实测试结果。子代理连续失败 ≥2 次触发 `[ESCALATE]` 建议，连续重复执行相同命令满 3 次触发死循环熔断并强制按 `[ESCALATE]` 交回主控接管。主控通过 Shell 读写工作区文件同样受读/写配额与 150 行上限约束；子代理 Shell 写入参与 `batchFileClaims` 互斥，并发批次（`>1`）禁止全量构建且局部共享缓存构建须申请 `build.lock` 短锁（默认 20s）。
+- **`[DIRECT]` 单轮逃生阀与 S1 状态保护**：用户原话含 `[DIRECT]` 或面板武装单轮旁路（`bypass-turn.json`）时，仅本轮放行主控直读/直改配额，大文件防洪与 S1 安全保护仍有效；`isProtectedStateFile()` 与 `PROTECTED_STATE_RE` 物理保护 7 个状态文件：`mode.json`、`bypass-turn.json`、`fanout-settings.json`、`task-tier.json`、`orchestrator-mode.json`、`worker-settings.json`、`subagent-routing.json`，禁止任何工具或命令修改。
+- **两级运行时路由自愈与命令/构建管控**：`PostToolUse` 提供两级路由自愈——Level 1（接口级生效）：实验性自定义 slug 触发 `unsupported model` / schema/enum 拒绝时，本会话所有角色自定义 slug 自动按角色回退（`research` → `flash_lite`，`worker`/`self` → `flash`），不误伤 Neon/Carbon 主模型额度；Level 2：仅当标准层级别名自身触发平台路由错误（排除 429/quota/cancel）时，才写入 `routeFallback` 回退 `inherit`。父子会话保留脱敏命令记录并追踪真实 `exitOk`；`PreToolUse` 放行不等于执行成功，四列表格仍须提供真实测试结果。子代理连续失败 ≥2 次触发 `[ESCALATE]` 建议，连续重复执行相同命令满 3 次触发死循环熔断并强制按 `[ESCALATE]` 交回主控接管。主控通过 Shell 读写工作区文件同样受读/写配额与 150 行上限约束；子代理 Shell 写入参与 `batchFileClaims` 互斥，并发批次（`>1`）禁止全量构建且局部共享缓存构建须申请 `build.lock` 短锁（默认 20s）。
 
-`BATON_RESEARCH_MODEL` / `BATON_SELF_MODEL` 分别指定探路与实现模型，优先于 `BATON_WORKER_MODEL`（均兼容 `PRO_*`）；在 Antigravity 中，这些环境变量的有效值优先于面板的统一非 `auto` 设置。默认 Claude 为 `haiku`、Codex 为 `gpt-5-mini`。Codex 原生入口继续验证实际选中模型的提供方与证明，已有用户配置保留。
+AGY 分角色子代理模型优先级：`BATON_RESEARCH_MODEL` / `BATON_SELF_MODEL` > `BATON_WORKER_MODEL` > `subagent-routing.json`（`{ researchModel, workerModel }` 分角色持久化配置）> 旧 `worker-settings.json`（只读兼容）> `BATON_HYDROGEN_ID` > 自动路由（环境变量均兼容 `PRO_*` 前缀）。默认 Claude 为 `haiku`、Codex 为 `gpt-5-mini`。Codex 原生入口继续验证实际选中模型的提供方与证明，已有用户配置保留。
 
 ## AGY 启动探测与动态策略
 
-AGY 代号：`Gemini 4 Neon`（`gemini-4-neon-low/medium/high/xhigh`）为 Pro/Ultra/Enterprise 默认主力主模型，`Argon` / `Carbon` 为 Gemini 4 主模型，`Hydrogen` 为 Gemini 4 轻量 Worker，`Orchestrator (Neon)` / `Orchestrator (Argon)` 为原生编排入口（支持 `coexist` / `lite-full` 共存模式）；`Gemini 3.8 Flash` / `Flash` 为轻量主模型或降级 Worker。
+AGY 代号与计费：`Gemini 4 Neon`（`gemini-4-neon-low/medium/high/xhigh`）为 Pro/Ultra/Enterprise 默认主力主模型，`Argon` / `Carbon` 为 Gemini 4 主模型，`Hydrogen` 为 Gemini 4 轻量 Worker，`Orchestrator (Neon)` / `Orchestrator (Argon)` 为原生编排入口（支持 `coexist` / `lite-full` 共存模式）；`Gemini Helium`（精确代号去掉 `-4-` 中缀：`gemini-helium`、`gemini-helium-low`、`gemini-helium-medium`、`gemini-helium-high`（默认）、`gemini-helium-xhigh`；容错正则兼容 `gemini-4-helium*` 与空格显示名 `Gemini Helium (High)`）及 `Gemini 3.8 Flash` / `Flash` 为轻量主模型或降级 Worker。`report.mjs` 通过 `MODEL_UNIT_PRICE` 与 `modelUnitPrice()` 将 `gemini-helium*` 与 `gemini-4-hydrogen*` 同计为 `1.0x` 基准单价。
 
-仅主会话 `SessionStart` 执行有界的 `agy models` 探测，结果写入 `STATE_DIR/capabilities.json`。相同 AGY 父进程内复用不足 12 小时的结果，跨终端复用不足 1 小时的结果；后续 PreInvocation / PreToolUse 只读缓存。桌面端 CLI 不可用时从 Neon / Argon / Carbon / Hydrogen / Orchestrator 主模型推断权限；明确 CLI 无 Hydrogen 权限时保持 Flash 回退。
+仅主会话 `SessionStart` 执行有界的 `agy models` 探测，结果写入 `STATE_DIR/capabilities.json`。相同 AGY 父进程内复用不足 12 小时的结果，跨终端复用不足 1 小时的结果；后续 PreInvocation / PreToolUse 只读缓存。桌面端 CLI 不可用时从 Neon / Argon / Carbon / Hydrogen / Helium / Orchestrator 主模型推断权限；明确 CLI 无 Hydrogen 权限时保持 Flash 回退。
 
-Antigravity 的 `invoke_subagent.Model` 使用小写枚举 `inherit`、`flash`（High）、`pro`（XHigh）及显式配置时的 `flash_lite`；`TypeName` 由主模型按任务决定；档位由 `Model` 指定，不另传推理参数，也不保证具体模型 SKU。`pro` 仅在本轮用户原话含 `[FORCE-BATON]` / `[FORCE-PRO]`（兼容 `[FORCE-ARGON]`）时放行（原生编排同样适用），面板、环境变量和派单 Prompt 不能代替授权。Hydrogen 主会话识别为 `hydrogen-main`，默认使用 `inherit` 让子代理继承 Gemini 4 Hydrogen；其他主会话（含 `Gemini 4 Neon`、`Argon`、`Carbon`）默认使用合法的 `flash`；`hydrogen-worker` 表示探测到 Hydrogen 能力，`flash-fallback` 表示按 Flash 回退，两者保持严格分流。启动卡片显示实际推荐的 research / self 参数。
+当前 Antigravity 的 `invoke_subagent.Model` 仅接受 4 个层级别名（`inherit` | `flash_lite` | `flash` | `pro`）；面板支持可选的实验性精确模型 ID（如 `gemini-helium-high` / `gemini-helium-medium` / `gemini-4-hydrogen-high`，严格格式校验 `/^[a-z0-9][a-z0-9._-]{1,63}$/i`）。`TypeName` 由主模型按任务决定，不另传推理参数。`pro` 仅在本轮用户原话含 `[FORCE-BATON]` / `[FORCE-PRO]`（兼容 `[FORCE-ARGON]`）时放行（原生编排同样适用），面板、环境变量和派单 Prompt 不能代替授权。Hydrogen 主会话识别为 `hydrogen-main`，默认使用 `inherit` 让子代理继承 Gemini 4 Hydrogen；其他重型主会话（含 `Gemini 4 Neon`、`Argon`、`Carbon`）默认使用合法的 `flash`；`hydrogen-worker` 表示探测到 Hydrogen 能力，`flash-fallback` 表示按 Flash 回退，两者保持严格分流。启动卡片显示实际推荐的 research / self 参数。
 
-`BATON_HYDROGEN_ID`（兼容 `PRO_HYDROGEN_ID`）可显式配置；仅在 `hasHydrogen === true` 且取值合法时生效，任务与通用模型环境变量、面板的统一非 `auto` 设置仍优先。当前模板使用合法枚举，避免直接传入未获 Schema 支持的 `hydrogen`。
+`BATON_HYDROGEN_ID`（兼容 `PRO_HYDROGEN_ID`）可显式配置；仅在 `hasHydrogen === true` 且取值合法时生效，任务与通用模型环境变量、`subagent-routing.json` 与旧 `worker-settings.json` 仍优先。当前模板使用合法枚举，避免直接传入未获 Schema 支持的 `hydrogen`。
 
-AGY 非子代理主模型为 Flash 时启用 `flash-main-relaxed`：普通读取最多 6 个文件、源码直改最多 4 个文件，避免小任务派生同级 Worker；子代理不触发此策略。Audit 的 ≤80 行切片额度、大文件保护与原生编排豁免继续生效。
+AGY 非子代理主模型为 `Flash` / `Gemini 3.8 Flash` 或 `Gemini Helium` 全档位（含 `xhigh`，均不误判为重型旗舰 Pro 模型）时启用 `flash-main-relaxed`：普通读取最多 6 个文件、源码直改最多 4 个文件，避免小任务派生同级 Worker；子代理不触发此策略。Audit 的 ≤80 行切片额度、大文件保护与原生编排豁免继续生效。
 
 ## 2. 并发三铁律（Fan-out Swarm）
 

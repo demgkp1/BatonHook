@@ -4,6 +4,8 @@
   const I18n = window.PanelI18n;
   const $ = id => document.getElementById(id);
   const MODELS = ['auto', 'flash_lite', 'flash', 'pro', 'inherit'];
+  const CUSTOM_MODEL_SLUG_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/i;
+  const DEFAULT_EXPERIMENTAL_PRESETS = ['gemini-helium-high', 'gemini-helium-medium', 'gemini-4-hydrogen-high'];
   const TASK_TIERS = ['auto', 'S', 'M', 'L', 'XL'];
   const MAX_FANOUT_CHOICES = ['auto', '5', '8', '10', '12', '16'];
   const ORCH_MODES = ['coexist', 'lite-full'];
@@ -47,22 +49,40 @@
   let roiScope = 'recent7d';
   let copyTimer = null;
   let copiedPath = false;
+  let presetTarget = 'worker';
+  let lastStandard = { research: 'auto', worker: 'auto' };
+  let slugErrors = { research: false, worker: false };
 
   const t = (key, vars) => I18n.t(lang, key, vars);
   const text = value => typeof value === 'string' && value.trim() !== '';
   const isModel = model => typeof model === 'string' && MODELS.includes(model);
+  const isCustomSlug = model => typeof model === 'string'
+    && CUSTOM_MODEL_SLUG_RE.test(model.trim())
+    && !MODELS.includes(model.trim().toLowerCase());
+  const isSubagentModelValue = model => {
+    if (typeof model !== 'string') return false;
+    const trimmed = model.trim();
+    if (!trimmed) return false;
+    return MODELS.includes(trimmed.toLowerCase()) || CUSTOM_MODEL_SLUG_RE.test(trimmed);
+  };
+  const normalizeSubagentModel = model => {
+    if (!isSubagentModelValue(model)) return 'auto';
+    const trimmed = model.trim();
+    const lower = trimmed.toLowerCase();
+    return MODELS.includes(lower) ? lower : trimmed;
+  };
   const isTaskTier = tier => typeof tier === 'string' && TASK_TIERS.includes(tier);
   const isMaxFanout = value => typeof value === 'string' && MAX_FANOUT_CHOICES.includes(value);
   const isOrchMode = mode => typeof mode === 'string' && ORCH_MODES.includes(mode);
-  const isOverride = model => model === null || (model !== 'auto' && isModel(model));
+  const isOverride = model => model === null || (model !== 'auto' && isSubagentModelValue(model));
   const versionLabel = version => /^v/i.test(version) ? version : `v${version}`;
   const normalizeVersion = version => text(version) ? version.trim().replace(/^v/i, '') : '';
 
-  const modelRadios = () => [...document.querySelectorAll('input[name="model"]')];
   const tierRadios = () => [...document.querySelectorAll('input[name="taskTier"]')];
   const fanoutRadios = () => [...document.querySelectorAll('input[name="maxFanout"]')];
   const orchModeButtons = () => [...document.querySelectorAll('#orchestrator-mode button[data-orch-mode]')];
   const roiScopeButtons = () => [...document.querySelectorAll('#roi-scope button[data-roi-scope]')];
+  const presetTargetButtons = () => [...document.querySelectorAll('#experimental-preset-target button[data-preset-target]')];
   const thumbRafs = new WeakMap();
 
   function syncSegmentedThumb(group) {
@@ -123,7 +143,6 @@
   }
 
   function syncAllThumbs() {
-    syncSegmentedThumb($('model'));
     syncSegmentedThumb($('task-tier'));
     syncSegmentedThumb($('max-fanout'));
   }
@@ -160,6 +179,16 @@
     const taskTier = data?.settings?.taskTier;
     const { research, self, maxFanout: maxFanoutOverride = null } = data?.overrides ?? {};
     valid(isModel(model) && isTaskTier(taskTier) && isOverride(research) && isOverride(self));
+    const rawRouting = data?.subagentRouting;
+    if (rawRouting !== undefined) {
+      valid(rawRouting && typeof rawRouting === 'object'
+        && isSubagentModelValue(rawRouting.researchModel)
+        && isSubagentModelValue(rawRouting.workerModel));
+    }
+    const subagentRouting = {
+      researchModel: rawRouting ? normalizeSubagentModel(rawRouting.researchModel) : model,
+      workerModel: rawRouting ? normalizeSubagentModel(rawRouting.workerModel) : model,
+    };
     const rawFanout = typeof data?.maxFanout === 'number'
       ? String(data.maxFanout)
       : (typeof data?.maxFanout === 'string' ? data.maxFanout.trim().toLowerCase() : 'auto');
@@ -175,6 +204,7 @@
       : (maxFanout === 'auto' ? 'auto' : 'panel');
     return {
       settings: { model, taskTier },
+      subagentRouting,
       overrides: {
         research,
         self,
@@ -231,11 +261,13 @@
 
   const dirtyCount = () => {
     if (!state || !draft) return 0;
-    return Number(draft.model !== state.settings.model)
+    return Number(draft.researchModel !== state.subagentRouting.researchModel)
+      + Number(draft.workerModel !== state.subagentRouting.workerModel)
       + Number(draft.taskTier !== state.settings.taskTier)
       + Number(draft.maxFanout !== state.maxFanout)
       + Number(draft.orchestratorMode !== state.orchestratorMode);
   };
+  const hasSlugError = () => slugErrors.research || slugErrors.worker;
   const isDirty = () => dirtyCount() > 0;
   const editable = () => !!state && !busy && release?.status !== 'updated';
 
@@ -263,13 +295,27 @@
     const guard = state.guard || {};
     const overrideItems = formatOverrideList();
 
+    const routing = state.subagentRouting || { researchModel: state.settings.model, workerModel: state.settings.model };
+    const formatEffectiveRole = value => {
+      if (value === 'auto') return t('effective.roleAuto');
+      if (isCustomSlug(value)) return t('effective.roleCustom', { slug: value });
+      return value;
+    };
+
     let workerLine;
     if (guard.lite) {
       workerLine = t('effective.nativeLite');
     } else if (overrideItems) {
       workerLine = t('effective.envOverride', { items: overrideItems });
-    } else if (state.settings.model !== 'auto') {
-      workerLine = t(EFFECTIVE_MODEL_KEYS[state.settings.model]);
+    } else if (routing.researchModel !== 'auto' || routing.workerModel !== 'auto') {
+      if (routing.researchModel === routing.workerModel && EFFECTIVE_MODEL_KEYS[routing.workerModel]) {
+        workerLine = t(EFFECTIVE_MODEL_KEYS[routing.workerModel]);
+      } else {
+        workerLine = t('effective.dualRoute', {
+          research: formatEffectiveRole(routing.researchModel),
+          worker: formatEffectiveRole(routing.workerModel),
+        });
+      }
     } else if (text(rt.hydrogenId)) {
       const envName = text(state.envVarNames?.hydrogenId) ? state.envVarNames.hydrogenId : 'BATON_HYDROGEN_ID';
       workerLine = t('effective.hydrogenId', { envName, id: rt.hydrogenId });
@@ -326,9 +372,12 @@
       fbBanner.hidden = !fbActive;
       if (fbActive) {
         const from = text(fb.from) ? fb.from : 'flash';
-        const msg = text(fb.reason)
-          ? t('fallback.banner', { from, reason: fb.reason })
-          : t('fallback.bannerNoReason', { from });
+        const to = text(fb.to) ? fb.to : 'inherit';
+        const isLevel1 = fb.level === 1 || (fb.level !== 2 && to !== 'inherit');
+        const msgKey = isLevel1
+          ? (text(fb.reason) ? 'fallback.level1Banner' : 'fallback.level1BannerNoReason')
+          : (text(fb.reason) ? 'fallback.banner' : 'fallback.bannerNoReason');
+        const msg = t(msgKey, { from, to, reason: fb.reason });
         write('route-fallback-text', msg);
       }
       if ($('reset-fallback')) $('reset-fallback').disabled = !editable() || !fbActive;
@@ -454,13 +503,120 @@
     }
   }
 
+  function syncSelectWithModel(selectEl, value) {
+    if (!selectEl) return;
+    const existingCustom = selectEl.querySelector('option[data-custom-slug="true"]');
+    if (isCustomSlug(value)) {
+      const opt = existingCustom || document.createElement('option');
+      opt.value = value;
+      opt.dataset.customSlug = 'true';
+      opt.textContent = t('routing.opt.custom', { slug: value });
+      if (!existingCustom) selectEl.appendChild(opt);
+      selectEl.value = value;
+    } else {
+      if (existingCustom) existingCustom.remove();
+      selectEl.value = isModel(value) ? value : 'auto';
+    }
+  }
+
+  function syncSlugInputsFromDraft() {
+    const rInput = $('experimental-research-slug');
+    const wInput = $('experimental-worker-slug');
+    if (rInput && draft) rInput.value = isCustomSlug(draft.researchModel) ? draft.researchModel : '';
+    if (wInput && draft) wInput.value = isCustomSlug(draft.workerModel) ? draft.workerModel : '';
+  }
+
+  function renderSubagentRouting(canEdit) {
+    const researchSelect = $('research-model');
+    const workerSelect = $('worker-model');
+    if (researchSelect) {
+      researchSelect.disabled = !canEdit;
+      syncSelectWithModel(researchSelect, draft?.researchModel ?? 'auto');
+    }
+    if (workerSelect) {
+      workerSelect.disabled = !canEdit;
+      syncSelectWithModel(workerSelect, draft?.workerModel ?? 'auto');
+    }
+
+    const rInput = $('experimental-research-slug');
+    const wInput = $('experimental-worker-slug');
+    if (rInput) {
+      rInput.disabled = !canEdit;
+      rInput.setAttribute('aria-invalid', String(slugErrors.research));
+      if (document.activeElement !== rInput && !slugErrors.research && draft) {
+        const expected = isCustomSlug(draft.researchModel) ? draft.researchModel : '';
+        if (rInput.value !== expected) rInput.value = expected;
+      }
+    }
+    if (wInput) {
+      wInput.disabled = !canEdit;
+      wInput.setAttribute('aria-invalid', String(slugErrors.worker));
+      if (document.activeElement !== wInput && !slugErrors.worker && draft) {
+        const expected = isCustomSlug(draft.workerModel) ? draft.workerModel : '';
+        if (wInput.value !== expected) wInput.value = expected;
+      }
+    }
+
+    const rErr = $('experimental-research-error');
+    if (rErr) {
+      rErr.hidden = !slugErrors.research;
+      if (slugErrors.research) write('experimental-research-error', t('experimental.slugInvalid'));
+    }
+    const wErr = $('experimental-worker-error');
+    if (wErr) {
+      wErr.hidden = !slugErrors.worker;
+      if (slugErrors.worker) write('experimental-worker-error', t('experimental.slugInvalid'));
+    }
+
+    for (const btn of presetTargetButtons()) {
+      btn.disabled = !canEdit;
+      btn.setAttribute('aria-pressed', String(btn.dataset.presetTarget === presetTarget));
+    }
+
+    const presetsContainer = $('experimental-presets');
+    if (presetsContainer) {
+      const presets = Array.isArray(state?.experimentalModelPresets) && state.experimentalModelPresets.length > 0
+        ? state.experimentalModelPresets
+        : DEFAULT_EXPERIMENTAL_PRESETS;
+      const currentButtons = [...presetsContainer.querySelectorAll('button[data-preset-slug]')];
+      const matches = currentButtons.length === presets.length
+        && currentButtons.every((b, idx) => b.dataset.presetSlug === presets[idx]);
+      if (!matches) {
+        presetsContainer.textContent = '';
+        for (const slug of presets) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'button quiet small preset-btn';
+          btn.dataset.presetSlug = slug;
+          btn.textContent = slug;
+          presetsContainer.appendChild(btn);
+        }
+      }
+      for (const btn of presetsContainer.querySelectorAll('button[data-preset-slug]')) {
+        btn.disabled = !canEdit;
+      }
+    }
+  }
+
   function renderModelDesc() {
     if (!state || !draft) {
       write('model-desc', t('effort.pending'));
       return;
     }
-    if (draft.model !== 'auto') {
-      write('model-desc', t(MODEL_DESC_KEYS[draft.model]));
+    if (draft.researchModel !== 'auto' || draft.workerModel !== 'auto') {
+      if (draft.researchModel === draft.workerModel && MODEL_DESC_KEYS[draft.workerModel]) {
+        write('model-desc', t(MODEL_DESC_KEYS[draft.workerModel]));
+        return;
+      }
+      const formatRoleSummary = val => {
+        if (val === 'auto') return t('effective.roleAuto');
+        if (isCustomSlug(val)) return t('effective.roleCustom', { slug: val });
+        return val;
+      };
+      write('model-desc', t('model.desc.dualSummary', {
+        research: formatRoleSummary(draft.researchModel),
+        worker: formatRoleSummary(draft.workerModel),
+      }));
       return;
     }
     const rt = state.runtime || {};
@@ -600,10 +756,7 @@
       write('connection-text', t('connection.loading'));
     }
 
-    for (const radio of modelRadios()) {
-      radio.disabled = !canEdit;
-      radio.checked = !!draft && radio.value === draft.model;
-    }
+    renderSubagentRouting(canEdit);
     for (const radio of tierRadios()) {
       radio.disabled = !canEdit;
       radio.checked = !!draft && radio.value === draft.taskTier;
@@ -620,12 +773,18 @@
 
     if (state) {
       const { research, self } = state.overrides;
-      const showGuard = draft.model === 'pro' || research === 'pro' || self === 'pro';
+      const showGuard = draft.researchModel === 'pro'
+        || draft.workerModel === 'pro'
+        || research === 'pro'
+        || self === 'pro';
       $('pro-guard').hidden = !showGuard;
-      $('model').setAttribute('aria-describedby', `model-desc${showGuard ? ' pro-guard' : ''}`);
+      const descIds = `model-desc${showGuard ? ' pro-guard' : ''}`;
+      $('research-model')?.setAttribute('aria-describedby', descIds);
+      $('worker-model')?.setAttribute('aria-describedby', descIds);
     } else {
       $('pro-guard').hidden = true;
-      $('model').setAttribute('aria-describedby', 'model-desc');
+      $('research-model')?.setAttribute('aria-describedby', 'model-desc');
+      $('worker-model')?.setAttribute('aria-describedby', 'model-desc');
     }
 
     renderEffectiveStatus();
@@ -641,9 +800,15 @@
     $('reload-lock-hint').hidden = !updatedLocked;
     if (updatedLocked) write('reload-lock-hint', t('lock.reloadRequired'));
 
-    $('reset').disabled = !canEdit || (draft?.model === 'auto' && draft?.taskTier === 'auto' && draft?.maxFanout === 'auto');
-    $('discard').disabled = !canEdit || !dirty;
-    $('save').disabled = !canEdit || !dirty;
+    $('reset').disabled = !canEdit || (
+      draft?.researchModel === 'auto'
+      && draft?.workerModel === 'auto'
+      && draft?.taskTier === 'auto'
+      && draft?.maxFanout === 'auto'
+      && !hasSlugError()
+    );
+    $('discard').disabled = !canEdit || (!dirty && !hasSlugError());
+    $('save').disabled = !canEdit || !dirty || hasSlugError();
     $('save-label').textContent = t(busy === 'save' ? 'action.saving' : 'action.save');
 
     const saveBarVisible = !!state && (dirty || busy === 'save');
@@ -733,6 +898,9 @@
     for (const el of document.querySelectorAll('[data-i18n-title]')) {
       el.setAttribute('title', t(el.dataset.i18nTitle));
     }
+    for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+      el.setAttribute('placeholder', t(el.dataset.i18nPlaceholder));
+    }
     for (const btn of document.querySelectorAll('.lang-switch button[data-lang]')) {
       btn.setAttribute('aria-pressed', String(btn.dataset.lang === lang));
     }
@@ -754,6 +922,9 @@
       valid(text(data.csrfToken) && text(data.version) && Object.hasOwn(INSTALL_KIND_KEYS, install?.kind) && typeof install.canUpdate === 'boolean');
       state = {
         ...config,
+        experimentalModelPresets: Array.isArray(data.experimentalModelPresets) && data.experimentalModelPresets.length > 0
+          ? data.experimentalModelPresets.filter(isCustomSlug)
+          : DEFAULT_EXPERIMENTAL_PRESETS,
         version: data.version,
         csrfToken: data.csrfToken,
         install,
@@ -769,7 +940,23 @@
         telemetry: data.telemetry || null,
         envVarNames: data.envVarNames || null,
       };
-      draft = { ...config.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
+      draft = {
+        ...config.settings,
+        researchModel: config.subagentRouting.researchModel,
+        workerModel: config.subagentRouting.workerModel,
+        maxFanout: state.maxFanout,
+        orchestratorMode: state.orchestratorMode,
+      };
+      lastStandard = {
+        research: isModel(draft.researchModel) ? draft.researchModel : 'auto',
+        worker: isModel(draft.workerModel) ? draft.workerModel : 'auto',
+      };
+      slugErrors = { research: false, worker: false };
+      syncSlugInputsFromDraft();
+      const expDetails = $('experimental-model-details');
+      if (expDetails && (isCustomSlug(draft.researchModel) || isCustomSlug(draft.workerModel))) {
+        expDetails.open = true;
+      }
       $('connection').hidden = true;
       settingsStatus = null;
       emergencyStatus = null;
@@ -822,10 +1009,71 @@
     btn.addEventListener('click', () => applyLanguage(btn.dataset.lang, { persist: true }));
   }
 
+  function updateRoleFromSelect(role, rawValue) {
+    if (!editable() || !isSubagentModelValue(rawValue)) return;
+    const normalized = normalizeSubagentModel(rawValue);
+    const field = role === 'research' ? 'researchModel' : 'workerModel';
+    draft = { ...draft, [field]: normalized };
+    if (isModel(normalized)) {
+      lastStandard[role] = normalized;
+      slugErrors[role] = false;
+      const slugInput = $(role === 'research' ? 'experimental-research-slug' : 'experimental-worker-slug');
+      if (slugInput) slugInput.value = '';
+    }
+    settingsStatus = null;
+    render();
+  }
+
+  function updateRoleFromSlugInput(role, rawValue) {
+    if (!editable()) return;
+    const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
+    const field = role === 'research' ? 'researchModel' : 'workerModel';
+    if (!trimmed) {
+      slugErrors[role] = false;
+      draft = { ...draft, [field]: lastStandard[role] };
+      settingsStatus = null;
+      render();
+      return;
+    }
+    if (!CUSTOM_MODEL_SLUG_RE.test(trimmed)) {
+      slugErrors[role] = true;
+      settingsStatus = null;
+      render();
+      return;
+    }
+    slugErrors[role] = false;
+    const normalized = normalizeSubagentModel(trimmed);
+    draft = { ...draft, [field]: normalized };
+    if (isModel(normalized)) lastStandard[role] = normalized;
+    settingsStatus = null;
+    render();
+  }
+
   $('retry').addEventListener('click', () => { if (!busy) void load(); });
-  $('model').addEventListener('change', e => {
-    if (!editable() || !isModel(e.target?.value)) return;
-    draft = { ...draft, model: e.target.value };
+  $('research-model')?.addEventListener('change', e => updateRoleFromSelect('research', e.target?.value));
+  $('worker-model')?.addEventListener('change', e => updateRoleFromSelect('worker', e.target?.value));
+  $('experimental-research-slug')?.addEventListener('input', e => updateRoleFromSlugInput('research', e.target?.value));
+  $('experimental-worker-slug')?.addEventListener('input', e => updateRoleFromSlugInput('worker', e.target?.value));
+  for (const btn of presetTargetButtons()) {
+    btn.addEventListener('click', () => {
+      if (!editable()) return;
+      const next = btn.dataset.presetTarget;
+      if (next !== 'research' && next !== 'worker') return;
+      presetTarget = next;
+      render();
+    });
+  }
+  $('experimental-presets')?.addEventListener('click', e => {
+    const btn = e.target?.closest?.('button[data-preset-slug]');
+    if (!btn || !editable()) return;
+    const slug = btn.dataset.presetSlug;
+    if (!CUSTOM_MODEL_SLUG_RE.test(slug)) return;
+    const role = presetTarget === 'research' ? 'research' : 'worker';
+    const field = role === 'research' ? 'researchModel' : 'workerModel';
+    slugErrors[role] = false;
+    draft = { ...draft, [field]: slug };
+    const input = $(role === 'research' ? 'experimental-research-slug' : 'experimental-worker-slug');
+    if (input) input.value = slug;
     settingsStatus = null;
     render();
   });
@@ -860,27 +1108,53 @@
   }
   $('reset').addEventListener('click', () => {
     if (!editable()) return;
-    draft = { model: 'auto', taskTier: 'auto', maxFanout: 'auto', orchestratorMode: state.orchestratorMode };
+    draft = {
+      model: 'auto',
+      researchModel: 'auto',
+      workerModel: 'auto',
+      taskTier: 'auto',
+      maxFanout: 'auto',
+      orchestratorMode: state.orchestratorMode,
+    };
+    lastStandard = { research: 'auto', worker: 'auto' };
+    slugErrors = { research: false, worker: false };
+    syncSlugInputsFromDraft();
     settingsStatus = isDirty() ? null : { key: 'feedback.resetClean', tone: '' };
     render();
   });
   $('discard').addEventListener('click', () => {
     if (!editable()) return;
-    draft = { ...state.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
+    draft = {
+      ...state.settings,
+      researchModel: state.subagentRouting.researchModel,
+      workerModel: state.subagentRouting.workerModel,
+      maxFanout: state.maxFanout,
+      orchestratorMode: state.orchestratorMode,
+    };
+    lastStandard = {
+      research: isModel(draft.researchModel) ? draft.researchModel : 'auto',
+      worker: isModel(draft.workerModel) ? draft.workerModel : 'auto',
+    };
+    slugErrors = { research: false, worker: false };
+    syncSlugInputsFromDraft();
     settingsStatus = { key: 'feedback.discarded', tone: '' };
     render();
-    const checked = modelRadios().find(r => r.checked) || modelRadios()[0];
-    checked?.focus();
+    $('research-model')?.focus();
   });
   $('save').addEventListener('click', async () => {
-    if (!editable() || !isDirty()) return;
+    if (!editable() || !isDirty() || hasSlugError()) return;
     busy = 'save';
     settingsStatus = { key: 'feedback.saving', tone: 'busy' };
     render();
     try {
+      const standardTierOrAuto = isModel(draft.workerModel)
+        ? draft.workerModel
+        : (isModel(state.settings.model) ? state.settings.model : 'auto');
       const payload = {
         csrfToken: state.csrfToken,
-        model: draft.model,
+        researchModel: draft.researchModel,
+        workerModel: draft.workerModel,
+        model: standardTierOrAuto,
         taskTier: draft.taskTier,
         maxFanout: draft.maxFanout,
       };
@@ -894,7 +1168,19 @@
       if (isOrchMode(resData.orchestratorMode)) {
         state.orchestratorMode = resData.orchestratorMode;
       }
-      draft = { ...config.settings, maxFanout: state.maxFanout, orchestratorMode: state.orchestratorMode };
+      draft = {
+        ...config.settings,
+        researchModel: config.subagentRouting.researchModel,
+        workerModel: config.subagentRouting.workerModel,
+        maxFanout: state.maxFanout,
+        orchestratorMode: state.orchestratorMode,
+      };
+      lastStandard = {
+        research: isModel(draft.researchModel) ? draft.researchModel : 'auto',
+        worker: isModel(draft.workerModel) ? draft.workerModel : 'auto',
+      };
+      slugErrors = { research: false, worker: false };
+      syncSlugInputsFromDraft();
       settingsStatus = { key: standalone ? 'feedback.savedPreview' : 'feedback.saved', tone: 'ok' };
     } catch (err) {
       settingsStatus = { key: 'feedback.saveFailed', error: toErrorInfo(err), tone: 'error' };
@@ -999,7 +1285,6 @@
   window.addEventListener('resize', syncAllThumbs);
   if (typeof ResizeObserver === 'function') {
     const segObserver = new ResizeObserver(() => syncAllThumbs());
-    if ($('model')) segObserver.observe($('model'));
     if ($('task-tier')) segObserver.observe($('task-tier'));
     if ($('max-fanout')) segObserver.observe($('max-fanout'));
   }

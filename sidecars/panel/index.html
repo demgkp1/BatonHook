@@ -85,22 +85,71 @@
 
       <section class="section settings-section" aria-label="路由与配额设置" data-i18n-aria-label="settings.ariaLabel">
         <fieldset class="control-fieldset" id="model-fieldset">
-          <legend class="sr-only" id="model-legend" data-i18n="model.label">子代理模型</legend>
+          <legend class="sr-only" id="model-legend" data-i18n="model.label">子代理模型路由（AGY）</legend>
           <div class="row-grid control-row">
             <div class="row-label">
-              <span class="section-label" id="model-label" aria-hidden="true" data-i18n="model.label">子代理模型</span>
+              <span class="section-label" id="model-label" aria-hidden="true" data-i18n="model.shortLabel">子代理路由</span>
             </div>
             <div class="row-body">
-              <div class="segmented" id="model" role="radiogroup" aria-labelledby="model-legend" aria-describedby="model-desc">
-                <span class="seg-thumb" aria-hidden="true"></span>
-                <label class="seg-option"><input type="radio" name="model" value="auto" disabled><span class="seg-face" data-i18n="model.seg.auto">自动</span></label>
-                <label class="seg-option"><input type="radio" name="model" value="flash" disabled><span class="seg-face" data-i18n="model.seg.flash">Flash</span></label>
-                <label class="seg-option"><input type="radio" name="model" value="inherit" disabled><span class="seg-face" data-i18n="model.seg.inherit">Inherit</span></label>
-                <label class="seg-option"><input type="radio" name="model" value="flash_lite" disabled><span class="seg-face" data-i18n="model.seg.flash_lite">Lite</span></label>
-                <label class="seg-option"><input type="radio" name="model" value="pro" disabled><span class="seg-face seg-pro"><span data-i18n="model.seg.pro">Pro</span><svg class="icon lock-icon" aria-hidden="true"><use href="#i-lock"/></svg></span></label>
+              <div class="routing-grid" id="subagent-routing-controls">
+                <div class="routing-field">
+                  <label class="routing-label" for="research-model" data-i18n="routing.researchLabel">探索子代理 (research)</label>
+                  <select class="select-input" id="research-model" name="researchModel" aria-describedby="model-desc" disabled>
+                    <option value="auto" data-i18n="routing.opt.auto">auto（自动路由）</option>
+                    <option value="flash_lite" data-i18n="routing.opt.flash_lite_rec">flash_lite（极省额度，推荐只读探索）</option>
+                    <option value="flash" data-i18n="routing.opt.flash">flash（均衡执行）</option>
+                    <option value="inherit" data-i18n="routing.opt.inherit">inherit（继承主模型）</option>
+                    <option value="pro" data-i18n="routing.opt.pro">pro（XHigh · 需 [FORCE-PRO]）</option>
+                  </select>
+                </div>
+                <div class="routing-field">
+                  <label class="routing-label" for="worker-model" data-i18n="routing.workerLabel">执行子代理 (worker / self)</label>
+                  <select class="select-input" id="worker-model" name="workerModel" aria-describedby="model-desc" disabled>
+                    <option value="auto" data-i18n="routing.opt.auto">auto（自动路由）</option>
+                    <option value="flash" data-i18n="routing.opt.flash_rec">flash（推荐执行）</option>
+                    <option value="flash_lite" data-i18n="routing.opt.flash_lite">flash_lite（极省额度）</option>
+                    <option value="inherit" data-i18n="routing.opt.inherit">inherit（继承主模型）</option>
+                    <option value="pro" data-i18n="routing.opt.pro">pro（XHigh · 需 [FORCE-PRO]）</option>
+                  </select>
+                </div>
               </div>
               <p class="control-desc" id="model-desc" data-i18n="effort.pending">待读取</p>
               <p class="guard-note" id="pro-guard" hidden><span data-i18n="guard.proPrefix">使用 Pro / XHigh 需用户在本轮原话中写出 </span><code>[FORCE-BATON]</code> / <code>[FORCE-PRO]</code><span data-i18n="guard.proSuffix">；未授权时按默认策略回退。</span></p>
+              <details class="policy experimental-details" id="experimental-model-details">
+                <summary>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  <span data-i18n="experimental.summary">实验性精确模型 ID（面向未来 AGY 放开）</span>
+                </summary>
+                <div class="policy-body experimental-body">
+                  <div class="experimental-presets-row">
+                    <div class="experimental-target-group" role="group" aria-label="预设填入目标" data-i18n-aria-label="experimental.targetGroup">
+                      <span class="experimental-target-label" data-i18n="experimental.targetLabel">预设填入：</span>
+                      <div class="lang-switch preset-target-switch" id="experimental-preset-target">
+                        <button type="button" data-preset-target="research" aria-pressed="false" data-i18n="experimental.targetResearch">research</button>
+                        <button type="button" data-preset-target="worker" aria-pressed="true" data-i18n="experimental.targetWorker">worker</button>
+                      </div>
+                    </div>
+                    <div class="experimental-presets" id="experimental-presets">
+                      <button type="button" class="button quiet small preset-btn" data-preset-slug="gemini-helium-high" disabled>gemini-helium-high</button>
+                      <button type="button" class="button quiet small preset-btn" data-preset-slug="gemini-helium-medium" disabled>gemini-helium-medium</button>
+                      <button type="button" class="button quiet small preset-btn" data-preset-slug="gemini-4-hydrogen-high" disabled>gemini-4-hydrogen-high</button>
+                    </div>
+                  </div>
+                  <div class="experimental-inputs">
+                    <div class="experimental-field">
+                      <label class="routing-label" for="experimental-research-slug" data-i18n="experimental.researchSlugLabel">探索精确 ID (research)</label>
+                      <input class="text-input" id="experimental-research-slug" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空则回退上方下拉选择" data-i18n-placeholder="experimental.slugPlaceholder" disabled>
+                      <p class="field-error" id="experimental-research-error" hidden></p>
+                    </div>
+                    <div class="experimental-field">
+                      <label class="routing-label" for="experimental-worker-slug" data-i18n="experimental.workerSlugLabel">执行精确 ID (worker / self)</label>
+                      <input class="text-input" id="experimental-worker-slug" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="留空则回退上方下拉选择" data-i18n-placeholder="experimental.slugPlaceholder" disabled>
+                      <p class="field-error" id="experimental-worker-error" hidden></p>
+                    </div>
+                  </div>
+                  <p class="experimental-note" data-i18n="experimental.note">当前 AGY invoke_subagent 仅允许 4 个层级别名（flash_lite / flash / pro / inherit），若当前版本拒绝将自动通过 PostToolUse 无缝回退至安全层级别名（research → flash_lite，worker → flash）。</p>
+                </div>
+              </details>
             </div>
           </div>
         </fieldset>
@@ -158,6 +207,7 @@
                 <button type="button" class="seg-btn" data-orch-mode="lite-full" aria-pressed="false" data-i18n="orchMode.seg.liteFull" disabled>Lite-Full</button>
               </div>
               <p class="control-desc" id="orchestrator-mode-desc" data-i18n="orchMode.desc.pending">待读取</p>
+              <p class="control-desc orch-helium-tip" id="orchestrator-helium-tip"><span data-i18n="orchMode.heliumTip1">提示：如需今天立即强制使用 </span><strong data-i18n="orchMode.heliumModel">Gemini Helium</strong><span data-i18n="orchMode.heliumTip2"> 写代码，可直接在 AGY </span><code>Orchestrator Settings</code><span data-i18n="orchMode.heliumTip3"> 将 Executor 设为 </span><strong data-i18n="orchMode.heliumModel2">Gemini Helium</strong><span data-i18n="orchMode.heliumTip4">，配合本插件 </span><code>coexist</code><span data-i18n="orchMode.heliumTip5"> 模式同时保留探索卸载、文件互斥锁、熔断器与 ROI 统计。</span></p>
             </div>
           </div>
         </fieldset>

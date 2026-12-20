@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ const defaults = { model: 'auto', taskTier: 'auto' };
 const overrides = { research: null, self: 'flash' };
 const overridesWithFanout = { ...overrides, maxFanout: null };
 const defaultFanout = { maxFanout: 'auto', effectiveFanoutCap: 10, fanoutMode: 'auto', fanoutSource: 'auto' };
+const defaultSubagentRouting = { researchModel: 'auto', workerModel: 'auto' };
 const install = { kind: 'installed', target: '/fixture/plugin', version: '1.0.0', canUpdate: true, reasonCode: null };
 const upgraded = { status: 'updated', version: '1.1.0', previousVersion: '1.0.0' };
 const asPost = (data, headers) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(data) });
@@ -30,11 +31,13 @@ const defaultLocks = { totalLocks: 0, staleLocks: 0, buildLockActive: false, act
 async function fixture(t, { preview = false, token = uiToken, actions: extra = {} } = {}) {
   const calls = {
     read: 0,
+    readSubagentRouting: 0,
     readTaskTier: 0,
     readOrchMode: 0,
     readFanout: 0,
     inspect: 0,
     write: [],
+    writeSubagentRouting: [],
     writeTaskTier: [],
     writeOrchMode: [],
     writeFanout: [],
@@ -45,6 +48,7 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
     update: [],
   };
   let saved = { model: defaults.model };
+  let savedSubagentRouting = { researchModel: 'auto', workerModel: 'auto' };
   let savedTaskTier = { tier: defaults.taskTier };
   let savedOrchMode = 'coexist';
   let savedFanout = { maxFanout: 'auto' };
@@ -52,6 +56,7 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
   let savedRuntimeStatus = { orchestrator: null, routeFallback: null, updatedAt: 0 };
   const actions = {
     readPanelSettings() { calls.read++; return saved; },
+    readSubagentRouting() { calls.readSubagentRouting++; return savedSubagentRouting; },
     readTaskTierSetting() { calls.readTaskTier++; return savedTaskTier; },
     readOrchestratorModeSetting() { calls.readOrchMode++; return savedOrchMode; },
     readFanoutSetting() { calls.readFanout++; return savedFanout; },
@@ -64,6 +69,7 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
     panelModelOverrides: () => overrides,
     inspectPanelInstall() { calls.inspect++; return install; },
     writePanelSettings(next) { calls.write.push(next); return saved = { ...next }; },
+    writeSubagentRouting(next) { calls.writeSubagentRouting.push(next); return savedSubagentRouting = { ...next }; },
     writeTaskTierSetting(next) { calls.writeTaskTier.push(next); return savedTaskTier = { ...next }; },
     writeOrchestratorModeSetting(mode) { calls.writeOrchMode.push(mode); savedOrchMode = mode; return { mode }; },
     writeFanoutSetting(value) {
@@ -145,6 +151,8 @@ test('desktop GET shows local state without running an update; assets are an exp
     bypassTurn,
     lockHealth,
     telemetry,
+    subagentRouting,
+    experimentalModelPresets,
     ...data
   } = await first.json();
   assert.match(csrfToken, /^[\w-]{40,}$/);
@@ -184,6 +192,8 @@ test('desktop GET shows local state without running an update; assets are an exp
     bypassTurn,
     lockHealth,
     telemetry,
+    ...(subagentRouting !== undefined ? { subagentRouting } : {}),
+    ...(experimentalModelPresets !== undefined ? { experimentalModelPresets } : {}),
     csrfToken,
   });
   for (const [path, type] of [['/?token=test&conversationId=synthetic', 'text/html'], ['/app.js?v=1', 'application/javascript'], ['/style.css', 'text/css']]) {
@@ -230,7 +240,7 @@ test('native fetch bridge takes the iframe token and sends JSON, without exposin
   const next = { model: 'flash_lite', taskTier: 'auto' };
   const result = await win.sidecar.fetch('/api/settings', { method: 'POST', body: JSON.stringify({ csrfToken, ...next }) });
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await result.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual(calls.write, [{ model: 'flash_lite' }]);
   assert.deepEqual(calls.writeTaskTier, [{ tier: 'auto' }]);
   await assert.rejects(win.sidecar.fetch('https://invalid.example/'), /same-origin/);
@@ -268,7 +278,7 @@ test('native hosts without a UI token can save with same-origin CSRF protection'
   assert.deepEqual(calls.write, []);
   const saved = await get('/api/settings', asPost({ csrfToken, ...next }, local));
   assert.equal(saved.status, 200);
-  assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual(calls.write, [{ model: 'inherit' }]);
   assert.deepEqual(calls.writeTaskTier, [{ tier: 'M' }]);
 });
@@ -302,7 +312,7 @@ test('one shared preference accepts each model alias and taskTier without persis
     const next = { model, taskTier: 'auto' };
     const saved = await get('/api/settings', asPost({ csrfToken, ...next }, auth));
     assert.equal(saved.status, 200, model);
-    assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
+    assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
     const state = await (await get('/api/state')).json();
     assert.deepEqual({ version: state.version, settings: state.settings, overrides: state.overrides, install: state.install, csrfToken: state.csrfToken },
       { version: install.version, settings: next, overrides: overridesWithFanout, install, csrfToken });
@@ -313,7 +323,7 @@ test('one shared preference accepts each model alias and taskTier without persis
     const next = { model: 'flash', taskTier };
     const saved = await get('/api/settings', asPost({ csrfToken, ...next }, auth));
     assert.equal(saved.status, 200, taskTier);
-    assert.deepEqual(await saved.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
+    assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
     const state = await (await get('/api/state')).json();
     assert.deepEqual(state.settings, next);
     expectedWrites.push({ model: 'flash' });
@@ -405,7 +415,7 @@ test('browser preview persists only until close, serves no host bridge and never
   const next = { model: 'pro', taskTier: 'L' };
   const r = await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: base }));
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { ok: true, settings: next, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await r.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual((await (await get('/api/state')).json()).settings, next);
   await errorResponse(await get('/api/update', asPost({ csrfToken })), 403, 'UPDATE_UNSUPPORTED');
   await errorResponse(await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: 'http://127.0.0.1:9', 'Sec-Fetch-Site': 'same-origin' })), 403, 'FORBIDDEN_ORIGIN');
@@ -563,7 +573,7 @@ test('POST /api/settings supports model-only legacy payload and orchestratorMode
 
   const modelOnly = await get('/api/settings', asPost({ csrfToken, model: 'flash' }, auth));
   assert.equal(modelOnly.status, 200);
-  assert.deepEqual(await modelOnly.json(), { ok: true, settings: { model: 'flash', taskTier: 'auto' }, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await modelOnly.json(), { ok: true, settings: { model: 'flash', taskTier: 'auto' }, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
   assert.deepEqual(calls.write, [{ model: 'flash' }]);
   assert.deepEqual(calls.writeTaskTier, []);
   assert.deepEqual(calls.writeOrchMode, []);
@@ -578,6 +588,7 @@ test('POST /api/settings supports model-only legacy payload and orchestratorMode
   assert.deepEqual(await withOrch.json(), {
     ok: true,
     settings: { model: 'inherit', taskTier: 'L' },
+    subagentRouting: defaultSubagentRouting,
     orchestratorMode: 'lite-full',
     overrides: overridesWithFanout,
     ...defaultFanout,
@@ -713,6 +724,106 @@ test('POST /api/settings validates and persists maxFanout choices and honors PRO
   assert.equal(state.fanoutMode, 'fixed');
   assert.equal(state.fanoutSource, 'env');
   assert.equal(state.overrides.maxFanout, '12');
+  child.kill('SIGTERM');
+  await closed;
+});
+
+test('GET /api/state and POST /api/settings support per-role subagentRouting with custom slugs without tampering legacy worker-settings.json', { timeout: 8000 }, async t => {
+  const { calls, get } = await fixture(t);
+  const initialState = await (await get('/api/state')).json();
+  const { csrfToken } = initialState;
+  assert.deepEqual(initialState.subagentRouting, { researchModel: 'auto', workerModel: 'auto' });
+  assert.ok(Array.isArray(initialState.experimentalModelPresets));
+  for (const preset of ['gemini-helium-high', 'gemini-helium-medium', 'gemini-4-hydrogen-high']) {
+    assert.ok(initialState.experimentalModelPresets.includes(preset), `Expected preset ${preset}`);
+  }
+
+  // Enforce uiToken and csrfToken on role-routing updates
+  const validBody = { csrfToken, researchModel: 'gemini-helium-medium', workerModel: 'gemini-helium-high' };
+  await errorResponse(await get('/api/settings', asPost(validBody)), 401, 'UNAUTHORIZED');
+  await errorResponse(await get('/api/settings', asPost({ ...validBody, csrfToken: 'wrong-csrf' }, auth)), 403, 'INVALID_CSRF');
+
+  // Reject invalid slugs and unknown fields without mutating state
+  for (const badSlug of ['bad model', 'a', 'bad;cmd', 'x'.repeat(65), '', null, 123, []]) {
+    await errorResponse(await get('/api/settings', asPost({ csrfToken, researchModel: badSlug, workerModel: 'flash' }, auth)), 400);
+    await errorResponse(await get('/api/settings', asPost({ csrfToken, researchModel: 'flash', workerModel: badSlug }, auth)), 400);
+  }
+  await errorResponse(await get('/api/settings', asPost({ csrfToken, researchModel: 'flash', unknownField: true }, auth)), 400, 'INVALID_PAYLOAD');
+  assert.deepEqual(calls.writeSubagentRouting, []);
+
+  // Save valid custom slugs
+  const savedRes = await get('/api/settings', asPost(validBody, auth));
+  assert.equal(savedRes.status, 200);
+  assert.equal((await savedRes.json()).ok, true);
+  assert.deepEqual(calls.writeSubagentRouting, [{ researchModel: 'gemini-helium-medium', workerModel: 'gemini-helium-high' }]);
+  assert.deepEqual((await (await get('/api/state')).json()).subagentRouting, {
+    researchModel: 'gemini-helium-medium',
+    workerModel: 'gemini-helium-high',
+  });
+
+  // Single-role update preserves the other role
+  const partialRes = await get('/api/settings', asPost({ csrfToken, researchModel: 'flash_lite' }, auth));
+  assert.equal(partialRes.status, 200);
+  assert.deepEqual((await (await get('/api/state')).json()).subagentRouting, {
+    researchModel: 'flash_lite',
+    workerModel: 'gemini-helium-high',
+  });
+
+  // Real disk persistence check: writes subagent-routing.json and leaves worker-settings.json intact
+  const stateDir = mkdtempSync(join(tmpdir(), 'pfo-panel-routing-'));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const legacyFile = join(stateDir, 'worker-settings.json');
+  const routingFile = join(stateDir, 'subagent-routing.json');
+  const legacyRaw = '{\n  "model": "flash_lite"\n}\n';
+  writeFileSync(legacyFile, legacyRaw);
+
+  const { createServer } = await import('node:net');
+  const reservation = createServer();
+  await new Promise((ok, fail) => reservation.once('error', fail).listen(0, '127.0.0.1', ok));
+  const { port } = reservation.address();
+  await new Promise(done => reservation.close(done));
+
+  const main = fileURLToPath(new URL('../sidecars/panel/main.mjs', import.meta.url));
+  const child = spawn(process.execPath, [main], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: {
+      PRO_STATE_DIR: stateDir,
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'synthetic-ls-token',
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: uiToken,
+      ANTIGRAVITY_SIDECAR_WEB_PORT: String(port),
+    },
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { child.kill('SIGKILL'); await closed; });
+  child.stdout.setEncoding('utf8');
+  let output = '';
+  for await (const chunk of child.stdout) { output += chunk; if (output.includes('\n')) break; }
+
+  const url = `http://127.0.0.1:${port}`;
+  const state1 = await (await fetch(`${url}/api/state`)).json();
+  assert.deepEqual(state1.subagentRouting, { researchModel: 'flash_lite', workerModel: 'flash_lite' });
+  assert.ok(Array.isArray(state1.experimentalModelPresets) && state1.experimentalModelPresets.includes('gemini-helium-high'));
+
+  const postRes = await fetch(`${url}/api/settings`, asPost({
+    csrfToken: state1.csrfToken,
+    researchModel: 'gemini-helium-medium',
+    workerModel: 'gemini-helium-high',
+  }, auth));
+  assert.equal(postRes.status, 200);
+  assert.equal(existsSync(routingFile), true);
+  assert.deepEqual(JSON.parse(readFileSync(routingFile, 'utf8')), {
+    researchModel: 'gemini-helium-medium',
+    workerModel: 'gemini-helium-high',
+  });
+  assert.equal(readFileSync(legacyFile, 'utf8'), legacyRaw);
+
+  const state2 = await (await fetch(`${url}/api/state`)).json();
+  assert.deepEqual(state2.subagentRouting, {
+    researchModel: 'gemini-helium-medium',
+    workerModel: 'gemini-helium-high',
+  });
+
   child.kill('SIGTERM');
   await closed;
 });
