@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shared helpers for BatonHook (v1.0.1) hooks.
+ * Shared helpers for BatonHook (v1.1.0) hooks.
  *
  * Design rules:
  *  - Hook reads fail safely. An explicit settings save must instead surface
@@ -1111,6 +1111,270 @@ function normalizeFanoutChoice(value) {
   throw new TypeError(`Max fanout must be one of: ${FANOUT_PANEL_CHOICES.join(', ')}`);
 }
 
+export const EXTERNAL_AGENT_CLI_CHOICES = Object.freeze(['claude', 'codebuddy']);
+export const EXTERNAL_AGENT_SCOPE_CHOICES = Object.freeze(['all', 'self', 'research']);
+export const EXTERNAL_AGENT_MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+export const DEFAULT_EXTERNAL_AGENT_SETTING = Object.freeze({
+  enabled: false,
+  cli: 'claude',
+  scope: 'all',
+  allowBypass: false,
+  claudeModel: '',
+  codebuddyModel: '',
+});
+const EXTERNAL_AGENT_SETTING_KEYS = Object.freeze([
+  'enabled',
+  'cli',
+  'scope',
+  'allowBypass',
+  'claudeModel',
+  'codebuddyModel',
+]);
+const EXTERNAL_AGENT_SETTINGS_FILE = path.join(path.dirname(TASK_TIER_FILE), 'external-agent.json');
+const EXTERNAL_AGENT_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function normalizeExternalAgentModel(value, fieldName) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') {
+    throw new TypeError(`${fieldName} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  if (!EXTERNAL_AGENT_MODEL_RE.test(trimmed)) {
+    throw new TypeError(`${fieldName} contains invalid characters`);
+  }
+  return trimmed;
+}
+
+export function checkedExternalAgentSetting(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('External agent setting must be an object');
+  }
+  const keys = Reflect.ownKeys(value);
+  if (!keys.every((k) => EXTERNAL_AGENT_SETTING_KEYS.includes(k))) {
+    throw new TypeError(`External agent setting allows only keys: ${EXTERNAL_AGENT_SETTING_KEYS.join(', ')}`);
+  }
+  const enabled = Object.hasOwn(value, 'enabled') ? value.enabled : false;
+  if (typeof enabled !== 'boolean') {
+    throw new TypeError('enabled must be a boolean');
+  }
+  const cli = Object.hasOwn(value, 'cli') ? String(value.cli).trim().toLowerCase() : 'claude';
+  if (!EXTERNAL_AGENT_CLI_CHOICES.includes(cli)) {
+    throw new TypeError(`cli must be one of: ${EXTERNAL_AGENT_CLI_CHOICES.join(', ')}`);
+  }
+  const scope = Object.hasOwn(value, 'scope') ? String(value.scope).trim().toLowerCase() : 'all';
+  if (!EXTERNAL_AGENT_SCOPE_CHOICES.includes(scope)) {
+    throw new TypeError(`scope must be one of: ${EXTERNAL_AGENT_SCOPE_CHOICES.join(', ')}`);
+  }
+  const allowBypass = Object.hasOwn(value, 'allowBypass') ? value.allowBypass : false;
+  if (typeof allowBypass !== 'boolean') {
+    throw new TypeError('allowBypass must be a boolean');
+  }
+  const claudeModel = normalizeExternalAgentModel(value.claudeModel, 'claudeModel');
+  const codebuddyModel = normalizeExternalAgentModel(value.codebuddyModel, 'codebuddyModel');
+  return { enabled, cli, scope, allowBypass, claudeModel, codebuddyModel };
+}
+
+export function readExternalAgentSetting(harness = readBatonEnv('HARNESS') || HARNESS) {
+  try {
+    const primary = !explicitStateDir && !isAgyHarness(harness)
+      ? path.join(STATE_DIR, 'external-agent.json')
+      : EXTERNAL_AGENT_SETTINGS_FILE;
+    const file = resolveSettingsReadFile(primary, 'external-agent.json', harness);
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return checkedExternalAgentSetting(parsed);
+  } catch {
+    return { ...DEFAULT_EXTERNAL_AGENT_SETTING };
+  }
+}
+
+export function writeExternalAgentSetting(value) {
+  const settings = checkedExternalAgentSetting(value);
+  return atomicWriteSettingsFile(EXTERNAL_AGENT_SETTINGS_FILE, settings);
+}
+
+export function resolveExternalAgentConfig(env = process.env, harness = readBatonEnv('HARNESS', { env }) || HARNESS) {
+  const base = readExternalAgentSetting(harness);
+  const envOverrides = {};
+  let { enabled, cli, scope, allowBypass, claudeModel, codebuddyModel } = base;
+
+  const envEnabled = String(readBatonEnv('EXTERNAL_AGENT', { env }) || '').trim().toLowerCase();
+  if (envEnabled === '1' || envEnabled === 'true' || envEnabled === 'on') {
+    enabled = true;
+    envOverrides.enabled = readBatonEnvMeta('EXTERNAL_AGENT', { env }).name || 'BATON_EXTERNAL_AGENT';
+  } else if (envEnabled === '0' || envEnabled === 'false' || envEnabled === 'off') {
+    enabled = false;
+    envOverrides.enabled = readBatonEnvMeta('EXTERNAL_AGENT', { env }).name || 'BATON_EXTERNAL_AGENT';
+  }
+
+  const envCli = String(readBatonEnv('EXTERNAL_CLI', { env }) || '').trim().toLowerCase();
+  if (EXTERNAL_AGENT_CLI_CHOICES.includes(envCli)) {
+    cli = envCli;
+    envOverrides.cli = readBatonEnvMeta('EXTERNAL_CLI', { env }).name || 'BATON_EXTERNAL_CLI';
+  }
+
+  const envScope = String(readBatonEnv('EXTERNAL_SCOPE', { env }) || '').trim().toLowerCase();
+  if (EXTERNAL_AGENT_SCOPE_CHOICES.includes(envScope)) {
+    scope = envScope;
+    envOverrides.scope = readBatonEnvMeta('EXTERNAL_SCOPE', { env }).name || 'BATON_EXTERNAL_SCOPE';
+  }
+
+  const envBypass = String(readBatonEnv('EXTERNAL_ALLOW_BYPASS', { env }) || '').trim().toLowerCase();
+  if (envBypass === '1' || envBypass === 'true' || envBypass === 'on') {
+    allowBypass = true;
+    envOverrides.allowBypass = readBatonEnvMeta('EXTERNAL_ALLOW_BYPASS', { env }).name || 'BATON_EXTERNAL_ALLOW_BYPASS';
+  } else if (envBypass === '0' || envBypass === 'false' || envBypass === 'off') {
+    allowBypass = false;
+    envOverrides.allowBypass = readBatonEnvMeta('EXTERNAL_ALLOW_BYPASS', { env }).name || 'BATON_EXTERNAL_ALLOW_BYPASS';
+  }
+
+  return {
+    enabled,
+    cli,
+    scope,
+    allowBypass,
+    claudeModel,
+    codebuddyModel,
+    source: Object.keys(envOverrides).length > 0 ? 'env' : 'panel',
+    envOverrides,
+  };
+}
+
+export function buildExternalAgentSignature(config) {
+  if (!config || typeof config !== 'object') return 'off';
+  return [
+    config.enabled ? '1' : '0',
+    config.cli || 'claude',
+    config.scope || 'all',
+    config.allowBypass ? '1' : '0',
+    config.claudeModel || '',
+    config.codebuddyModel || '',
+  ].join('|');
+}
+
+export function externalAgentAppliesToRole(config, role) {
+  if (!config || !config.enabled) return false;
+  if (role !== 'research' && role !== 'self') return false;
+  return config.scope === 'all' || config.scope === role;
+}
+
+export function buildExternalAgentArgs({ cli, role, allowBypass = false, model = '', maxTurns = 0 }) {
+  if (!EXTERNAL_AGENT_CLI_CHOICES.includes(cli)) {
+    throw new TypeError(`Unsupported external agent CLI: ${cli}`);
+  }
+  if (role !== 'research' && role !== 'self') {
+    throw new TypeError(`Unsupported role: ${role}`);
+  }
+  const args = ['-p', '--output-format', 'text'];
+  if (role === 'research') {
+    if (allowBypass && cli === 'codebuddy') {
+      // CodeBuddy headless plan mode drops stdout when invoking tools; when the user
+      // explicitly enables allowBypass, run with -y and enforce read-only via prompt.
+      args.push('--permission-mode', 'bypassPermissions', '-y');
+    } else {
+      // Research is locked to read-only plan mode by default.
+      args.push('--permission-mode', 'plan');
+    }
+  } else if (allowBypass) {
+    args.push('--permission-mode', 'bypassPermissions');
+    args.push(cli === 'claude' ? '--dangerously-skip-permissions' : '-y');
+  } else {
+    args.push('--permission-mode', 'acceptEdits');
+  }
+  const cleanModel = normalizeExternalAgentModel(model, 'model');
+  if (cleanModel) {
+    args.push('--model', cleanModel);
+  }
+  const turns = Number(maxTurns);
+  if (Number.isInteger(turns) && turns > 0 && turns <= 100) {
+    args.push('--max-turns', String(turns));
+  }
+  return args;
+}
+
+function externalAgentsCacheFile() {
+  return path.join(STATE_DIR, 'external-agents-cache.json');
+}
+
+function locateExecutable(name, timeoutMs = 1500) {
+  try {
+    const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
+    const out = execFileSync(cmd, [name], {
+      timeout: timeoutMs,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const lines = String(out || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (process.platform === 'win32') {
+      const cmdLine = lines.find((l) => /\.cmd$/i.test(l));
+      if (cmdLine) return cmdLine;
+    }
+    return lines[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function probeExternalAgents({ force = false, timeoutMs = 2500 } = {}) {
+  const cacheFile = externalAgentsCacheFile();
+  if (!force) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (cached && typeof cached === 'object' && typeof cached.checkedAt === 'number' &&
+          Date.now() - cached.checkedAt < EXTERNAL_AGENT_CACHE_TTL_MS && cached.agents) {
+        return cached;
+      }
+    } catch {
+      /* cache miss */
+    }
+  }
+  const agents = {};
+  for (const cli of EXTERNAL_AGENT_CLI_CHOICES) {
+    const binPath = locateExecutable(cli, Math.min(1500, timeoutMs));
+    try {
+      const options = {
+        timeout: timeoutMs,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        maxBuffer: 64 * 1024,
+      };
+      let raw;
+      try {
+        raw = process.platform === 'win32'
+          ? execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `${cli}.cmd --version`], options)
+          : execFileSync(cli, ['--version'], options);
+      } catch (err) {
+        if (process.platform !== 'win32' || err.code === 'ETIMEDOUT') throw err;
+        raw = execFileSync(cli, ['--version'], options);
+      }
+      const version = String(raw || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+      agents[cli] = {
+        available: true,
+        version: version.slice(0, 80),
+        path: binPath,
+        error: null,
+      };
+    } catch (err) {
+      agents[cli] = {
+        available: false,
+        version: '',
+        path: binPath,
+        error: err && err.code === 'ETIMEDOUT' ? 'timeout' : 'not_found',
+      };
+    }
+  }
+  const result = { checkedAt: Date.now(), agents };
+  try {
+    ensureStateDir();
+    fs.writeFileSync(cacheFile, JSON.stringify(result, null, 2), 'utf8');
+  } catch {
+    /* read-only state dir */
+  }
+  return result;
+}
+
 /** Panel "max fanout" setting, stored beside task-tier.json. */
 export function readFanoutSetting(harness = readBatonEnv('HARNESS') || HARNESS) {
   try {
@@ -1839,7 +2103,13 @@ export const PROTECTED_STATE_FILES = Object.freeze([
   'orchestrator-mode.json',
   'worker-settings.json',
   'subagent-routing.json',
+  'external-agent.json',
 ]);
+
+export const PROTECTED_STATE_RE = new RegExp(
+  `\\b(?:${PROTECTED_STATE_FILES.map((name) => name.replace(/\./g, '\\.')).join('|')})\\b`,
+  'i',
+);
 
 export function isProtectedStateFile(filePath) {
   const base = basenameOf(filePath);

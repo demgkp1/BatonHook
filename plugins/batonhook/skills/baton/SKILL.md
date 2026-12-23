@@ -3,7 +3,7 @@ name: baton
 description: Use for engineering work that needs broad exploration, multi-file changes, testing or refactoring. Delegate independent exploration and peripheral implementation to verified Codex worker models.
 ---
 
-# BatonHook workflow for Codex (v1.0.1)
+# BatonHook workflow for Codex (v1.1.0)
 
 The main agent owns decisions and up to two benchmark files. For exploration across three or more files, or mechanical implementation beyond two files or fifty lines, delegate bounded work to subagents. Keep trivial single-file edits local.
 

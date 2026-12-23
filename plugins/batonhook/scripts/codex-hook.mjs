@@ -209,7 +209,7 @@ try {
         emit(mode === 'enforce' ? deny('Cannot safely extract apply_patch target paths.') : {});process.exit(0);
       }
       const protectedFiles=[path.join(codexHome(),'hooks.json'),
-        ...['mode.json','config.json','worker-verification.json'].flatMap(name=>[path.join(control,name),path.join(legacyControl,name),path.join(stateDir,name)])]
+        ...['mode.json','config.json','worker-verification.json','external-agent.json'].flatMap(name=>[path.join(control,name),path.join(legacyControl,name),path.join(stateDir,name)])]
         .map(p=>process.platform==='win32'?path.resolve(p).toLowerCase():path.resolve(p));
       if(paths.some(p=>{const resolved=lib.resolvePath(p,payload);return protectedFiles.includes(process.platform==='win32'?resolved.toLowerCase():resolved);}) && mode === 'enforce') {
         emit(deny('Plugin control and verification files are user-managed and cannot be edited by agents.'));process.exit(0);

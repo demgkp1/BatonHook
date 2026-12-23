@@ -15,6 +15,7 @@ import path from 'node:path';
 import { BRAND_NAME, readBatonEnv } from './env.mjs';
 import {
   ALLOW,
+  PLUGIN_DIR,
   STATE_DIR,
   adapterFor,
   detectHarness,
@@ -23,6 +24,7 @@ import {
   detectNativeOrchestrator,
   economicAgyModel,
   escalateTier,
+  externalAgentAppliesToRole,
   getArgs,
   isCustomSubagentModel,
   isSubAgent,
@@ -31,11 +33,13 @@ import {
   logDecision,
   markSubagentSpawn,
   output,
+  probeExternalAgents,
   readPayload,
   readCapabilities,
   readSession,
   recordMetric,
   resolveAgySubagentTarget,
+  resolveExternalAgentConfig,
   resolveFanoutCap,
   setContext,
   targetWorkerModel,
@@ -51,6 +55,7 @@ const LEGACY_CONTRACT_MARKERS = ['[PRO-CONTRACT]', '[ARGON-CONTRACT]'];
 const WORKER_PREFIX = '[BATON-WORKER]';
 const PREFIX_PATTERN = /^\s*\[(?:BATON-WORKER|BATON-CONTRACT|FLASH-WORKER|PRO-CONTRACT|ARGON-CONTRACT)\]/;
 const FORCE_PATTERN = /\[(?:FORCE-BATON|FORCE-PRO|FORCE-ARGON|ALLOW-PRO)\]/i;
+const NATIVE_SUBAGENT_RE = /\[NATIVE-SUBAGENT\]/i;
 const PARENT_TAG_RE = /\[(?:BATON|PRO)-PARENT:[a-zA-Z0-9._:-]+\]/g;
 const INVOKE = 'invoke_subagent';
 const DEFINE = 'define_subagent';
@@ -172,6 +177,32 @@ function decide() {
       const convId = String((payload && payload.conversationId) || '');
       const isDoctor = convId === 'doctor-test' || convId.startsWith('doctor-') || Boolean(readBatonEnv('TEST', { legacy: ['ARGON_TEST'] }));
       const typeName = clean(args.TypeName).toLowerCase();
+      const targetRole = typeName === 'research' ? 'research' : 'self';
+      const userText = lastUserInput(payload).trim();
+
+      if (!isDoctor && !NATIVE_SUBAGENT_RE.test(userText)) {
+        try {
+          const extCfg = resolveExternalAgentConfig();
+          if (externalAgentAppliesToRole(extCfg, targetRole)) {
+            const avail = probeExternalAgents({ force: false })?.agents?.[extCfg.cli];
+            if (avail && avail.available) {
+              const wrapperPath = path.join(PLUGIN_DIR, 'scripts', 'external-agent.mjs');
+              const permLabel = targetRole === 'research'
+                ? (extCfg.allowBypass && extCfg.cli === 'codebuddy' ? 'bypass(read-only)' : 'plan')
+                : (extCfg.allowBypass ? 'bypass' : 'acceptEdits');
+              const reason =
+                `【外部 Agent 已启用】当前已配置使用 ${extCfg.cli}（scope=${extCfg.scope}，权限=${permLabel}），禁止直接派发 AGY 原生 invoke_subagent(${typeName || targetRole})。\n` +
+                `请改用 run_command 调用外部 CLI：\n` +
+                `node "${wrapperPath}" --role ${targetRole} [--model <id>] --cwd "<工作区路径>" --prompt "<任务内容>"\n` +
+                `（若本轮确需回退 AGY 原生子代理，请在侧边栏关闭外部 Agent 或由用户输入 [NATIVE-SUBAGENT]。）`;
+              logDecision({ hook: 'guard-subagent', tool, action: mode === 'enforce' ? 'deny' : 'would-deny', mode, reason: `redirect to external agent ${extCfg.cli} (${targetRole})` });
+              if (mode === 'enforce') return { decision: 'deny', reason };
+            }
+          }
+        } catch {
+          /* never block native dispatch if external agent check fails */
+        }
+      }
       let quotaDeny = false;
       let denyReason = '';
 

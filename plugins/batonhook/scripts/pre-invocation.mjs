@@ -14,21 +14,27 @@
  *      with zero permanent trajectory growth.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { BRAND_NAME } from './env.mjs';
 import {
+  PLUGIN_DIR,
+  buildExternalAgentSignature,
   consumeBypassTurn,
   countChangedFiles,
   currentMode,
   detectNativeOrchestrator,
+  externalAgentAppliesToRole,
   isSubAgent,
   lastUserInput,
   logDecision,
   output,
+  probeExternalAgents,
   readCapabilities,
   readPayload,
   readSession,
   readTail,
   recordMetric,
+  resolveExternalAgentConfig,
   resolveFanoutCap,
   resolveTaskTier,
   setContext,
@@ -241,6 +247,35 @@ if (mode === 'off') {
     const fanoutInfo = resolveFanoutCap();
     state.fanoutCap = fanoutInfo.cap;
     state.fanoutMode = fanoutInfo.mode;
+
+    if (isNewUserTurn && !systemWakeup) {
+      const extCfg = resolveExternalAgentConfig();
+      const extSig = buildExternalAgentSignature(extCfg);
+      const prevExtSig = state.externalAgentSig;
+      state.externalAgentSig = extSig;
+      if (prevExtSig !== extSig && (prevExtSig !== undefined || extCfg.enabled)) {
+        if (!extCfg.enabled) {
+          steps.push({
+            ephemeralMessage: `[${BRAND_NAME} 外部 Agent 变更] 外部 Agent 已关闭，后续子代理任务将使用原生 \`invoke_subagent\`。`,
+          });
+        } else {
+          let extAvailable = false;
+          try {
+            const probe = probeExternalAgents({ force: false });
+            extAvailable = probe?.agents?.[extCfg.cli]?.available === true;
+          } catch {
+            extAvailable = false;
+          }
+          const permMode = extCfg.allowBypass ? 'bypass' : 'safe';
+          const roles = ['research', 'self'].filter((r) => externalAgentAppliesToRole(extCfg, r)).join('/');
+          const wrapperPath = path.join(PLUGIN_DIR, 'scripts', 'external-agent.mjs');
+          const msg = extAvailable
+            ? `[${BRAND_NAME} 外部 Agent 变更] 已切换为 cli=${extCfg.cli}，scope=${extCfg.scope}（${roles || '无'}），权限=${permMode}。可通过 \`node "${wrapperPath}" --role <research|self> [--model <id>] ...\` 派发；未覆盖或失败时回退 \`invoke_subagent\`。`
+            : `[${BRAND_NAME} 外部 Agent 变更] 已配置 cli=${extCfg.cli}（scope=${extCfg.scope}，权限=${permMode}），但未检测到该 CLI，自动回退原生 \`invoke_subagent\`。`;
+          steps.push({ ephemeralMessage: msg });
+        }
+      }
+    }
 
     if (isNewUserTurn) {
       state.lastUserInput = userInput;
