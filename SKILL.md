@@ -1,10 +1,10 @@
 ---
 name: baton
 description: >-
-  启用 BatonHook v1.0.1「旗舰主控架构师 + 轻量并发助手」全场景通用分流工作流，支持多平台适配器契约（Antigravity/Claude/Codex L2、Cursor L1、通用 L0 Skill 包）、模型自主并发与安全硬顶、S/M/L/XL 任务规模动态配额、原生 Orchestrator 共存与降摩擦三件套。Whenever the task involves reading >=3 files, exploring an unfamiliar codebase, debugging/fixing multi-file issues, code review, refactoring, writing tests, or building any feature/script/UI/backend/algorithm (>50 lines or >=2 files), use this workflow to delegate exploration and implementation to lightweight workers. 派单契约由 Hook 自动注入（[BATON-CONTRACT]）。
+  启用 BatonHook v1.1.0「旗舰主控架构师 + 轻量并发助手」全场景通用分流工作流，支持多平台适配器契约（Antigravity/Claude/Codex L2、Cursor L1、通用 L0 Skill 包）、模型自主并发与安全硬顶、S/M/L/XL 任务规模动态配额、原生 Orchestrator 共存与降摩擦三件套。Whenever the task involves reading >=3 files, exploring an unfamiliar codebase, debugging/fixing multi-file issues, code review, refactoring, writing tests, or building any feature/script/UI/backend/algorithm (>50 lines or >=2 files), use this workflow to delegate exploration and implementation to lightweight workers. 派单契约由 Hook 自动注入（[BATON-CONTRACT]）。
 ---
 
-# `/baton` (v1.0.1)：主控标杆 + 轻量助手并发工作流
+# `/baton` (v1.1.0)：主控标杆 + 轻量助手并发工作流
 
 > 原 `/flash-dev` 保留为兼容别名。模型路由、防嵌套、写入与切片守门均由 Hook 兜底。Hook 根据启动探测结果、主模型与任务配置自动路由最佳可用 Worker：自动路由时 `Hydrogen` 主会话使用 `Model="inherit"`，`Gemini 4 Neon`/`Argon`/`Carbon` 等其他主会话默认使用 `Model="flash"`（High）。派单后静默等待，严禁 `manage_subagents` 轮询。BatonHook `v1.0.1` 在 `v0.9.2` 模型自主并发（默认安全硬顶 10，最高 16）、原生 Orchestrator 粘性双策略共存（`coexist` / `lite-full`）、降摩擦三件套、`PostToolUse` 路由自愈、Shell 旁路治理与并发构建锁（20s）及多平台 `L2/L1/L0` 适配器的基础上，完成正式品牌升级，统一采用 `BATON_*` 环境变量前缀（向下兼容 `PRO_*` / `ARGON_*`）与四平台旧版自动迁移清理。
 

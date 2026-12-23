@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BRAND_NAME } from './env.mjs';
-import { PLUGIN_DIR, PLUGIN_VERSION, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getHarness, isSubAgent, lastUserInput, logDecision, output, pruneStaleSessions, readPayload, readUpdateNotice, resolveFanoutCap, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
+import { PLUGIN_DIR, PLUGIN_VERSION, buildExternalAgentSignature, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getHarness, isSubAgent, lastUserInput, logDecision, output, probeExternalAgents, pruneStaleSessions, readPayload, readUpdateNotice, resolveExternalAgentConfig, resolveFanoutCap, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
 
 const RULES = `[${BRAND_NAME} Active]`;
 const DOCTOR = fs.existsSync(path.join(PLUGIN_DIR, 'scripts', 'doctor.mjs'))
@@ -60,6 +60,16 @@ if (mode === 'off') {
     changedFiles: countChangedFiles(workspace),
   });
   const fanoutInfo = resolveFanoutCap();
+  const externalAgent = resolveExternalAgentConfig();
+  const externalAgentSig = buildExternalAgentSignature(externalAgent);
+  let externalProbe = null;
+  if (externalAgent.enabled) {
+    try {
+      externalProbe = probeExternalAgents({ force: false });
+    } catch {
+      externalProbe = null;
+    }
+  }
   const limits = tierLimits(tierInfo.tier, strategy, fanoutInfo.cap);
   const reads = limits.directRead;
   const writes = limits.directWrite;
@@ -70,6 +80,7 @@ if (mode === 'off') {
     state.tierEscalated = false;
     state.fanoutCap = fanoutInfo.cap;
     state.fanoutMode = fanoutInfo.mode;
+    state.externalAgentSig = externalAgentSig;
     state.maxReadsAllowed = state.phase === 'audit' ? Math.max(reads, state.maxReadsAllowed || reads) : reads;
     state.nativeOrchestrator = native;
     state.nativeOrchestratorSource = orchSource;
@@ -129,6 +140,18 @@ if (mode === 'off') {
       ? `Lite Guard Mode：文件数量限制豁免，保留切片、命令、防嵌套与派单契约。${fanoutText}。`
       : `主模型普通读取配额 ${reads} 个文件，源码直改上限 ${writes} 个文件；Audit 切片额度另行计算。任务规模档位：${tierInfo.tier}（${tierInfo.source === 'explicit' ? '显式指定' : '自动判定'}）。${fanoutText}。`;
   card += `\n\n${routing}\n\n${policyText}`;
+  let externalAgentText = '';
+  if (externalAgent.enabled) {
+    const cliInfo = externalProbe?.agents?.[externalAgent.cli];
+    const permMode = externalAgent.allowBypass ? 'bypass' : 'safe';
+    const wrapperPath = path.join(PLUGIN_DIR, 'scripts', 'external-agent.mjs');
+    if (cliInfo?.available === true) {
+      externalAgentText = ` 外部 Agent 已启用（cli=${externalAgent.cli}，scope=${externalAgent.scope}，权限=${permMode}）：可用 \`node "${wrapperPath}" --role <research|self> [--model <id>] ...\` 派发；未覆盖角色或调用失败时回退 \`invoke_subagent\`。`;
+    } else {
+      externalAgentText = ` 外部 Agent 已配置（cli=${externalAgent.cli}），但未检测到该 CLI，自动回退原生 \`invoke_subagent\`。`;
+    }
+    card += `\n\n${externalAgentText.trim()}`;
+  }
   const updateNotice = readUpdateNotice(payload);
   if (updateNotice) {
     card += `\n\n---\n🔔 **${BRAND_NAME} 发现新版本 v${updateNotice.latestVersion}**（当前 v${updateNotice.currentVersion}）：终端运行 \`${updateNotice.updateCommand}\` 一键更新精简包，或[前往 Releases 下载覆盖](${updateNotice.releaseUrl})`;
@@ -141,7 +164,7 @@ if (mode === 'off') {
       injectSteps: [
         {
           systemMessage: {
-            systemMessage: `${RULES} ${routing} ${policyText}`,
+            systemMessage: `${RULES} ${routing} ${policyText}${externalAgentText}`,
             // IMPORTANT: do NOT use metadata.user_markdown here. In the current
             // Antigravity build the adapter panics with
             // "type mismatch: cannot convert string to message" and discards the

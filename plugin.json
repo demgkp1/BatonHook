@@ -1,9 +1,9 @@
 {
   "name": "batonhook",
   "displayName": "BatonHook",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "license": "MIT",
-  "description": "BatonHook v1.0.1：物理 Hook 守门与多模型接力编排插件。支持 Gemini Helium 全档位识别与 1.0x 计费、分角色子代理路由与实验性模型 ID、两级 PostToolUse 自愈回退、7 文件 S1 物理保护、动态规模档位、并发互斥锁、Audit 抽检与多平台适配。",
+  "description": "BatonHook v1.1.0：物理 Hook 守门与多模型接力编排插件。支持 AGY 侧边栏外部 Agent CLI（Claude Code / CodeBuddy）切换与分角色安全权限、8 文件 S1 物理保护、Gemini Helium 全档位识别与 1.0x 计费、分角色子代理路由与两级 PostToolUse 自愈回退、动态规模档位、并发互斥锁、Audit 抽检与多平台适配。",
   "logo": "assets/logo.svg",
   "repository": "https://github.com/demgkp1/BatonHook",
   "homepage": "https://github.com/demgkp1/BatonHook",

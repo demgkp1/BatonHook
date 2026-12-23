@@ -212,6 +212,73 @@
           </div>
         </fieldset>
 
+        <fieldset class="control-fieldset" id="external-agent-fieldset">
+          <legend class="sr-only" id="external-agent-legend" data-i18n="externalAgent.label">外部 Agent</legend>
+          <div class="row-grid control-row">
+            <div class="row-label">
+              <span class="section-label" id="external-agent-label" aria-hidden="true" data-i18n="externalAgent.label">外部 Agent</span>
+            </div>
+            <div class="row-body">
+              <div class="segmented" id="external-agent-enabled" role="radiogroup" aria-labelledby="external-agent-legend" aria-describedby="external-agent-desc">
+                <span class="seg-thumb" aria-hidden="true"></span>
+                <label class="seg-option"><input type="radio" name="externalAgentEnabled" value="false" disabled><span class="seg-face" data-i18n="externalAgent.off">关闭</span></label>
+                <label class="seg-option"><input type="radio" name="externalAgentEnabled" value="true" disabled><span class="seg-face" data-i18n="externalAgent.on">开启</span></label>
+              </div>
+              <p class="control-desc" id="external-agent-desc" data-i18n="externalAgent.desc.pending">待读取</p>
+
+              <div class="agent-subcontrols is-disabled" id="external-agent-subcontrols">
+                <div class="agent-row">
+                  <span class="agent-sublabel" id="external-agent-cli-label" data-i18n="externalAgent.cliLabel">目标 CLI</span>
+                  <div class="agent-cli-group">
+                    <div class="segmented" id="external-agent-cli" role="radiogroup" aria-labelledby="external-agent-cli-label">
+                      <span class="seg-thumb" aria-hidden="true"></span>
+                      <label class="seg-option"><input type="radio" name="externalAgentCli" value="claude" disabled><span class="seg-face" data-i18n="externalAgent.cli.claude">Claude Code</span></label>
+                      <label class="seg-option"><input type="radio" name="externalAgentCli" value="codebuddy" disabled><span class="seg-face" data-i18n="externalAgent.cli.codebuddy">CodeBuddy</span></label>
+                    </div>
+                    <div class="agent-status-row">
+                      <span class="agent-badge" id="external-agent-status-badge" data-available="unknown" data-i18n="externalAgent.status.pending">检测中</span>
+                      <button class="button quiet small" type="button" id="refresh-external-agents" disabled><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span id="refresh-external-agents-label" data-i18n="externalAgent.refresh">重新检测</span></button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="agent-row">
+                  <span class="agent-sublabel" id="external-agent-scope-label" data-i18n="externalAgent.scopeLabel">外派范围</span>
+                  <div class="segmented" id="external-agent-scope" role="radiogroup" aria-labelledby="external-agent-scope-label">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <label class="seg-option"><input type="radio" name="externalAgentScope" value="all" disabled><span class="seg-face" data-i18n="externalAgent.scope.all">全部</span></label>
+                    <label class="seg-option"><input type="radio" name="externalAgentScope" value="self" disabled><span class="seg-face" data-i18n="externalAgent.scope.self">仅实现</span></label>
+                    <label class="seg-option"><input type="radio" name="externalAgentScope" value="research" disabled><span class="seg-face" data-i18n="externalAgent.scope.research">仅调研</span></label>
+                  </div>
+                </div>
+
+                <p class="guard-note agent-permission-note" data-i18n="externalAgent.permissionNote">启用后仅生成派单契约并交由本地 CLI 执行，面板本身不会调用外部 CLI。</p>
+                <label class="agent-check" for="external-agent-allow-bypass">
+                  <input type="checkbox" id="external-agent-allow-bypass" disabled>
+                  <span data-i18n="externalAgent.allowBypass">允许全自动放行（-y / --dangerously-skip-permissions）</span>
+                </label>
+
+                <details class="agent-models">
+                  <summary>
+                    <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
+                    <span data-i18n="externalAgent.modelsSummary">可选模型覆盖</span>
+                  </summary>
+                  <div class="agent-model-grid">
+                    <label class="agent-model-field" for="external-agent-claude-model">
+                      <span data-i18n="externalAgent.claudeModelLabel">Claude 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-claude-model" autocomplete="off" spellcheck="false" placeholder="默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                    </label>
+                    <label class="agent-model-field" for="external-agent-codebuddy-model">
+                      <span data-i18n="externalAgent.codebuddyModelLabel">CodeBuddy 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-codebuddy-model" autocomplete="off" spellcheck="false" placeholder="默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                    </label>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </div>
+        </fieldset>
+
         <details class="policy" id="advanced-policy">
           <summary>
             <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>

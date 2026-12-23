@@ -17,6 +17,7 @@ const routingFile = path.join(state, 'subagent-routing.json');
 const tierFile = path.join(state, 'task-tier.json');
 const orchModeFile = path.join(state, 'orchestrator-mode.json');
 const fanoutFile = path.join(state, 'fanout-settings.json');
+const externalAgentFile = path.join(state, 'external-agent.json');
 const defaults = { model: 'auto' };
 const tierDefaults = { tier: 'auto' };
 const models = ['auto', 'flash_lite', 'flash', 'pro', 'inherit'];
@@ -43,6 +44,9 @@ const {
   FANOUT_PANEL_CHOICES,
   ORCHESTRATOR_MODE_CHOICES,
   TASK_TIER_CHOICES,
+  DEFAULT_EXTERNAL_AGENT_SETTING,
+  readExternalAgentSetting,
+  writeExternalAgentSetting,
   panelModelOverrides,
   targetWorkerModel,
   CAPABILITIES_FILE,
@@ -56,6 +60,7 @@ beforeEach(() => {
   fs.rmSync(tierFile, { force: true });
   fs.rmSync(orchModeFile, { force: true });
   fs.rmSync(fanoutFile, { force: true });
+  fs.rmSync(externalAgentFile, { force: true });
   // Keep SessionStart offline even if the developer has a real agy installed.
   fs.writeFileSync(CAPABILITIES_FILE, JSON.stringify({ detectedAt: Date.now(), hasHydrogen: true, cliProbeSucceeded: true }));
 });
@@ -414,10 +419,49 @@ test('subagentRouting supports atomic read/write, legacy worker-settings compati
     assert.deepEqual(readSubagentRouting(), { researchModel: 'flash_lite', workerModel: 'flash_lite' });
   }
 
-  // S1 protection covers all 7 protected state files including subagent-routing.json
-  for (const protectedName of ['mode.json', 'bypass-turn.json', 'fanout-settings.json', 'task-tier.json', 'orchestrator-mode.json', 'worker-settings.json', 'subagent-routing.json']) {
+  // S1 protection covers all 8 protected state files including subagent-routing.json and external-agent.json
+  for (const protectedName of ['mode.json', 'bypass-turn.json', 'fanout-settings.json', 'task-tier.json', 'orchestrator-mode.json', 'worker-settings.json', 'subagent-routing.json', 'external-agent.json']) {
     assert.equal(PROTECTED_STATE_FILES.includes(protectedName), true, protectedName);
     assert.equal(isProtectedStateFile(path.join(state, protectedName)), true, protectedName);
   }
   assert.equal(isProtectedStateFile(path.join(state, 'capabilities.json')), false);
+});
+
+test('external-agent.json settings persist strictly and fall back to defaults when missing or damaged', () => {
+  assert.deepEqual(readExternalAgentSetting(), DEFAULT_EXTERNAL_AGENT_SETTING);
+  assert(!fs.existsSync(externalAgentFile));
+  const saved = {
+    enabled: true,
+    cli: 'codebuddy',
+    scope: 'self',
+    allowBypass: true,
+    claudeModel: 'claude-sonnet-4',
+    codebuddyModel: 'deepseek-v3',
+  };
+  assert.deepEqual(writeExternalAgentSetting(saved), saved);
+  assert.deepEqual(JSON.parse(fs.readFileSync(externalAgentFile, 'utf8')), saved);
+  assert.deepEqual(readExternalAgentSetting(), saved);
+  const original = fs.readFileSync(externalAgentFile, 'utf8');
+  for (const bad of [null, [], { enabled: 'yes' }, { cli: 'other' }, { scope: 'invalid' }, { extra: 1 }]) {
+    assert.throws(() => writeExternalAgentSetting(bad), TypeError);
+    assert.equal(fs.readFileSync(externalAgentFile, 'utf8'), original);
+  }
+  for (const damaged of ['{broken', 'null', '[]', '{"enabled":123}', '{"cli":"bad"}']) {
+    fs.writeFileSync(externalAgentFile, damaged);
+    assert.deepEqual(readExternalAgentSetting(), DEFAULT_EXTERNAL_AGENT_SETTING);
+  }
+});
+
+test('a failed atomic rename for external-agent.json throws, preserves the old setting and cleans up the temp file', () => {
+  const saved = { ...DEFAULT_EXTERNAL_AGENT_SETTING, enabled: true, cli: 'codebuddy' };
+  writeExternalAgentSetting(saved);
+  const previous = fs.readFileSync(externalAgentFile, 'utf8');
+  const error = Object.assign(new Error('simulated failed rename'), { code: 'EPERM' });
+  const originalRename = fs.renameSync;
+  try {
+    fs.renameSync = () => { throw error; };
+    assert.throws(() => writeExternalAgentSetting(DEFAULT_EXTERNAL_AGENT_SETTING), e => e === error);
+  } finally { fs.renameSync = originalRename; }
+  assert.equal(fs.readFileSync(externalAgentFile, 'utf8'), previous);
+  assert(!fs.readdirSync(state).some(name => name.endsWith('.tmp')));
 });

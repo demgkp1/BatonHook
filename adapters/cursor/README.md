@@ -1,6 +1,6 @@
 # BatonHook Cursor Adapter (L1)
 
-**BatonHook v1.0.1** on Cursor — capability level **L1 (hybrid)**, graded by
+**BatonHook v1.1.0** on Cursor — capability level **L1 (hybrid)**, graded by
 the probe in [`docs/cursor-capabilities.md`](../../docs/cursor-capabilities.md).
 Read that document before trusting any claim in this README.
 
@@ -33,7 +33,7 @@ which translates canonical guard decisions into Cursor's response schemas.
 
 ## Install & Upgrade Migration
 
-From the Cursor release archive (`batonhook-cursor-v1.0.1.zip`) or a repository
+From the Cursor release archive (`batonhook-cursor-v1.1.0.zip`) or a repository
 checkout:
 
 ```sh

@@ -17,6 +17,7 @@ import {
   ALLOW,
   BUILD_LOCK_FILE,
   DEFAULT_FANOUT_SAFETY_CAP,
+  PROTECTED_STATE_RE,
   adapterFor,
   basenameOf,
   currentMode,
@@ -51,7 +52,7 @@ const DUMP_BYTES = 400 * 1024;
 const MAX_READ_SPAN = 150;
 const BUILD_LOCK_TTL_MS = 60 * 1000;
 const DEFAULT_BUILD_LOCK_WAIT_MS = 20000;
-const PROTECTED_STATE_RE = /\b(?:mode\.json|bypass-turn\.json|fanout-settings\.json|task-tier\.json|orchestrator-mode\.json|worker-settings\.json|subagent-routing\.json)\b/i;
+const EXTERNAL_AGENT_WRAPPER_RE = /(?:^|[\\/])scripts[\\/]+external-agent\.mjs$/i;
 const UNBOUNDED_READERS = /(?:^|[;&|]\s*|\$\w+\s*=\s*|\(\s*)(cat|type|Get-Content|gc|more|less)\b/i;
 const DOTNET_READERS = /\[(?:System\.)?IO\.File\]::(ReadAllText|ReadAllLines|ReadAllBytes|ReadLines)\s*\(\s*(\([^\)]+\)|"[^"]+"|'[^']+'|[^,)\s]+)/i;
 const BOUNDED_FLAG = /(^|\s)-(TotalCount|Tail|First|Last|Head)\b/i;
@@ -887,6 +888,12 @@ export function analyzeShellIntent(cmd, workspacePaths = [], payload = {}) {
       const cmdBase = path.posix.basename(cmdRaw.replace(/\\/g, '/')).replace(/\.exe$/i, '').toLowerCase();
       const args = cleanTokens.slice(1);
 
+      if (cmdBase === 'node' && args.length > 0 && EXTERNAL_AGENT_WRAPPER_RE.test(unquote(args[0]))) {
+        // Controlled external-agent wrapper: not a shell read/write bypass.
+        // Redirects above were still collected so S1 checks remain enforced.
+        continue;
+      }
+
       if (cmdBase === 'sed') {
         const isInPlace = args.some((a) => /^-[a-zA-Z]*i/.test(a) || /^--in-place/i.test(a));
         const parsed = parseSedCommand(args, isInPlace);
@@ -1140,20 +1147,26 @@ function decide() {
     return mode === 'shadow' ? ALLOW : { decision: 'deny', reason };
   };
 
-  /* S1: mode.json, bypass-turn.json & fanout-settings.json are protected by security policy */
+  /* S1: protected state files */
   const pipelines = getSubPipelines(command);
   if (pipelines.some((pipe) => PROTECTED_STATE_RE.test(pipe) && !isReadOnlyModePipeline(unwrapCommand(pipe)))) {
-    const isFanoutOnly = /\bfanout-settings\.json\b/i.test(command) &&
-      !/\bmode\.json\b/i.test(command) && !/\bbypass-turn\.json\b/i.test(command);
-    const isBypassOnly = /\bbypass-turn\.json\b/i.test(command) &&
-      !/\bmode\.json\b/i.test(command) && !/\bfanout-settings\.json\b/i.test(command);
+    const matchedText = pipelines.join('\n');
+    const hasMode = /\bmode\.json\b/i.test(matchedText);
+    const hasBypass = /\bbypass-turn\.json\b/i.test(matchedText);
+    const hasFanout = /\bfanout-settings\.json\b/i.test(matchedText);
+    const otherMatch = matchedText.match(/\b(?:task-tier\.json|orchestrator-mode\.json|worker-settings\.json|subagent-routing\.json|external-agent\.json)\b/i);
+    const isFanoutOnly = hasFanout && !hasMode && !hasBypass && !otherMatch;
+    const isBypassOnly = hasBypass && !hasMode && !hasFanout && !otherMatch;
+    const isOtherOnly = Boolean(otherMatch) && !hasMode && !hasBypass && !hasFanout;
     return deny(
-      isFanoutOnly ? 'fanout-settings-json' : isBypassOnly ? 'bypass-turn-json' : 'mode-json',
+      isFanoutOnly ? 'fanout-settings-json' : isBypassOnly ? 'bypass-turn-json' : isOtherOnly ? 'protected-state-json' : 'mode-json',
       isFanoutOnly
         ? '【安全拦截】禁止通过命令修改 fanout-settings.json。单批并发上限只能由用户在面板配置或通过 BATON_MAX_FANOUT / PRO_MAX_FANOUT 环境变量设置。'
         : isBypassOnly
           ? '【安全拦截】禁止通过命令修改 bypass-turn.json。单轮直行旁路只能由用户在面板手动武装。'
-          : '【安全拦截】禁止通过命令修改 mode.json。运行模式为用户安全配置，只能由用户在 .state/mode.json 手动配置。',
+          : isOtherOnly
+            ? `【安全拦截】禁止通过命令修改受保护状态文件 ${otherMatch[0]}。运行配置只能由用户在面板或 .state 目录手动配置。`
+            : '【安全拦截】禁止通过命令修改 mode.json。运行模式为用户安全配置，只能由用户在 .state/mode.json 手动配置。',
     );
   }
 
@@ -1161,7 +1174,7 @@ function decide() {
   if (intent.writes.some((w) => w.protectedState)) {
     return deny(
       'protected-config',
-      '【安全拦截】禁止通过命令修改受保护的运行状态配置文件（mode.json / bypass-turn.json / fanout-settings.json）。',
+      '【安全拦截】禁止通过命令修改受保护的运行状态配置文件（mode.json / bypass-turn.json / fanout-settings.json / task-tier.json / orchestrator-mode.json / worker-settings.json / subagent-routing.json / external-agent.json）。',
     );
   }
 

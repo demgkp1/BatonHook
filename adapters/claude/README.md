@@ -1,12 +1,12 @@
-# BatonHook v1.0.1 — Claude Code Adapter (L2)
+# BatonHook v1.1.0 — Claude Code Adapter (L2)
 
-**BatonHook v1.0.1** for **Claude Code** — capability level **L2** (full lifecycle hooks covering `SessionStart`, `UserPromptSubmit`, `PreToolUse`, and `PostToolUse`).
+**BatonHook v1.1.0** for **Claude Code** — capability level **L2** (full lifecycle hooks covering `SessionStart`, `UserPromptSubmit`, `PreToolUse`, and `PostToolUse`).
 
 > **Workflow command**: Invoke `/baton` (legacy `/flash-dev` remains compatible).
 
 ## Install / Upgrade / Uninstall
 
-From the repository checkout or extracted Claude runtime archive (`batonhook-claude-v1.0.1.zip`):
+From the repository checkout or extracted Claude runtime archive (`batonhook-claude-v1.1.0.zip`):
 
 ```sh
 # Install (or upgrade from legacy pro-flash-orchestrator) into ~/.claude/settings.json and ~/.claude/CLAUDE.md

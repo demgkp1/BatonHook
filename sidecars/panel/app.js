@@ -9,6 +9,16 @@
   const TASK_TIERS = ['auto', 'S', 'M', 'L', 'XL'];
   const MAX_FANOUT_CHOICES = ['auto', '5', '8', '10', '12', '16'];
   const ORCH_MODES = ['coexist', 'lite-full'];
+  const EXTERNAL_AGENT_CLIS = ['claude', 'codebuddy'];
+  const EXTERNAL_AGENT_SCOPES = ['all', 'self', 'research'];
+  const DEFAULT_EXTERNAL_AGENT = Object.freeze({
+    enabled: false,
+    cli: 'claude',
+    scope: 'all',
+    allowBypass: false,
+    claudeModel: '',
+    codebuddyModel: '',
+  });
   const INSTALL_KIND_KEYS = {
     global: 'installKind.global',
     workspace: 'installKind.workspace',
@@ -74,6 +84,19 @@
   const isTaskTier = tier => typeof tier === 'string' && TASK_TIERS.includes(tier);
   const isMaxFanout = value => typeof value === 'string' && MAX_FANOUT_CHOICES.includes(value);
   const isOrchMode = mode => typeof mode === 'string' && ORCH_MODES.includes(mode);
+  const isExtCli = cli => typeof cli === 'string' && EXTERNAL_AGENT_CLIS.includes(cli);
+  const isExtScope = scope => typeof scope === 'string' && EXTERNAL_AGENT_SCOPES.includes(scope);
+  const normalizeExternalAgent = raw => {
+    const src = raw && typeof raw === 'object' ? raw : DEFAULT_EXTERNAL_AGENT;
+    return {
+      enabled: Boolean(src.enabled),
+      cli: isExtCli(src.cli) ? src.cli : DEFAULT_EXTERNAL_AGENT.cli,
+      scope: isExtScope(src.scope) ? src.scope : DEFAULT_EXTERNAL_AGENT.scope,
+      allowBypass: Boolean(src.allowBypass),
+      claudeModel: typeof src.claudeModel === 'string' ? src.claudeModel.trim() : '',
+      codebuddyModel: typeof src.codebuddyModel === 'string' ? src.codebuddyModel.trim() : '',
+    };
+  };
   const isOverride = model => model === null || (model !== 'auto' && isSubagentModelValue(model));
   const versionLabel = version => /^v/i.test(version) ? version : `v${version}`;
   const normalizeVersion = version => text(version) ? version.trim().replace(/^v/i, '') : '';
@@ -81,6 +104,9 @@
   const tierRadios = () => [...document.querySelectorAll('input[name="taskTier"]')];
   const fanoutRadios = () => [...document.querySelectorAll('input[name="maxFanout"]')];
   const orchModeButtons = () => [...document.querySelectorAll('#orchestrator-mode button[data-orch-mode]')];
+  const extEnabledRadios = () => [...document.querySelectorAll('input[name="externalAgentEnabled"]')];
+  const extCliRadios = () => [...document.querySelectorAll('input[name="externalAgentCli"]')];
+  const extScopeRadios = () => [...document.querySelectorAll('input[name="externalAgentScope"]')];
   const roiScopeButtons = () => [...document.querySelectorAll('#roi-scope button[data-roi-scope]')];
   const presetTargetButtons = () => [...document.querySelectorAll('#experimental-preset-target button[data-preset-target]')];
   const thumbRafs = new WeakMap();
@@ -145,6 +171,9 @@
   function syncAllThumbs() {
     syncSegmentedThumb($('task-tier'));
     syncSegmentedThumb($('max-fanout'));
+    syncSegmentedThumb($('external-agent-enabled'));
+    syncSegmentedThumb($('external-agent-cli'));
+    syncSegmentedThumb($('external-agent-scope'));
   }
 
   function valid(flag) {
@@ -261,11 +290,19 @@
 
   const dirtyCount = () => {
     if (!state || !draft) return 0;
+    const ext = state.externalAgent || DEFAULT_EXTERNAL_AGENT;
+    const draftExt = draft.externalAgent || DEFAULT_EXTERNAL_AGENT;
     return Number(draft.researchModel !== state.subagentRouting.researchModel)
       + Number(draft.workerModel !== state.subagentRouting.workerModel)
       + Number(draft.taskTier !== state.settings.taskTier)
       + Number(draft.maxFanout !== state.maxFanout)
-      + Number(draft.orchestratorMode !== state.orchestratorMode);
+      + Number(draft.orchestratorMode !== state.orchestratorMode)
+      + Number(draftExt.enabled !== ext.enabled)
+      + Number(draftExt.cli !== ext.cli)
+      + Number(draftExt.scope !== ext.scope)
+      + Number(draftExt.allowBypass !== ext.allowBypass)
+      + Number(draftExt.claudeModel !== ext.claudeModel)
+      + Number(draftExt.codebuddyModel !== ext.codebuddyModel);
   };
   const hasSlugError = () => slugErrors.research || slugErrors.worker;
   const isDirty = () => dirtyCount() > 0;
@@ -349,7 +386,13 @@
     else if (guard.mode === 'shadow') guardKey = 'effective.guardShadow';
     else if (guard.lite) guardKey = 'effective.guardLite';
 
-    write('effective-policy', t('effective.policyLine', { tierPart, fanoutPart, guardPart: t(guardKey) }));
+    let policyLine = t('effective.policyLine', { tierPart, fanoutPart, guardPart: t(guardKey) });
+    if (state.externalAgent?.enabled) {
+      const extCliLabel = t(`externalAgent.cli.${state.externalAgent.cli}`);
+      const extScopeLabel = t(`externalAgent.scope.${state.externalAgent.scope}`);
+      policyLine = `${policyLine} · ${t('externalAgent.effectiveSummary', { cli: extCliLabel, scope: extScopeLabel })}`;
+    }
+    write('effective-policy', policyLine);
 
     const orch = state.orchestrator;
     const orchActive = Boolean(orch?.active || guard.lite);
@@ -744,6 +787,83 @@
     return t('update.unsupportedFallback');
   }
 
+  function renderExternalAgent() {
+    const canEdit = editable();
+    const ext = draft?.externalAgent || state?.externalAgent || DEFAULT_EXTERNAL_AGENT;
+    const subDisabled = !ext.enabled;
+    const subContainer = $('external-agent-subcontrols');
+    if (subContainer) subContainer.classList.toggle('is-disabled', subDisabled);
+
+    for (const radio of extEnabledRadios()) {
+      radio.disabled = !canEdit;
+      radio.checked = !!draft && radio.value === String(ext.enabled);
+    }
+    for (const radio of extCliRadios()) {
+      radio.disabled = !canEdit || subDisabled;
+      radio.checked = !!draft && radio.value === ext.cli;
+    }
+    for (const radio of extScopeRadios()) {
+      radio.disabled = !canEdit || subDisabled;
+      radio.checked = !!draft && radio.value === ext.scope;
+    }
+    const allowBypassEl = $('external-agent-allow-bypass');
+    if (allowBypassEl) {
+      allowBypassEl.disabled = !canEdit || subDisabled;
+      allowBypassEl.checked = Boolean(ext.allowBypass);
+    }
+    const claudeModelEl = $('external-agent-claude-model');
+    if (claudeModelEl) {
+      claudeModelEl.disabled = !canEdit || subDisabled;
+      if (claudeModelEl.value !== ext.claudeModel) claudeModelEl.value = ext.claudeModel;
+    }
+    const codebuddyModelEl = $('external-agent-codebuddy-model');
+    if (codebuddyModelEl) {
+      codebuddyModelEl.disabled = !canEdit || subDisabled;
+      if (codebuddyModelEl.value !== ext.codebuddyModel) codebuddyModelEl.value = ext.codebuddyModel;
+    }
+
+    const refreshBtn = $('refresh-external-agents');
+    if (refreshBtn) {
+      refreshBtn.disabled = !state || busy === 'refreshExternal' || busy === 'load' || busy === 'update';
+      write('refresh-external-agents-label', t(busy === 'refreshExternal' ? 'externalAgent.refreshing' : 'externalAgent.refresh'));
+    }
+
+    const badge = $('external-agent-status-badge');
+    if (badge) {
+      const agents = state?.externalAgentAvailability?.agents;
+      const info = agents?.[ext.cli];
+      if (!info) {
+        badge.dataset.available = 'unknown';
+        badge.textContent = t('externalAgent.status.pending');
+        badge.removeAttribute('title');
+      } else if (info.available) {
+        badge.dataset.available = 'true';
+        badge.textContent = text(info.version)
+          ? t('externalAgent.status.installed', { version: info.version.trim() })
+          : t('externalAgent.status.installedNoVersion');
+        if (text(info.path)) badge.setAttribute('title', info.path.trim());
+        else badge.removeAttribute('title');
+      } else {
+        badge.dataset.available = 'false';
+        badge.textContent = t('externalAgent.status.missing');
+        if (text(info.error)) badge.setAttribute('title', info.error.trim());
+        else badge.removeAttribute('title');
+      }
+    }
+
+    if (!state || !draft) {
+      write('external-agent-desc', t('externalAgent.desc.pending'));
+    } else if (!ext.enabled) {
+      write('external-agent-desc', t('externalAgent.desc.off'));
+    } else {
+      write('external-agent-desc', t('externalAgent.desc.on', {
+        scope: t(`externalAgent.scope.${ext.scope}`),
+        cli: t(`externalAgent.cli.${ext.cli}`),
+        bypass: ext.allowBypass ? t('externalAgent.desc.bypassSuffix') : '',
+      }));
+    }
+  }
+
   function render() {
     const count = dirtyCount();
     const dirty = count > 0;
@@ -792,6 +912,7 @@
     renderTaskTierDesc();
     renderMaxFanoutDesc();
     renderOrchModeDesc();
+    renderExternalAgent();
     renderTelemetry();
     renderEmergency();
     renderOverrides();
@@ -934,6 +1055,8 @@
         orchestratorMode: isOrchMode(data.orchestratorMode) ? data.orchestratorMode : 'coexist',
         orchestratorModeEnvOverride: text(data.orchestratorModeEnvOverride) ? data.orchestratorModeEnvOverride : null,
         orchestrator: data.orchestrator || null,
+        externalAgent: normalizeExternalAgent(data.externalAgent),
+        externalAgentAvailability: data.externalAgentAvailability || null,
         routeFallback: data.routeFallback || null,
         bypassTurn: data.bypassTurn || null,
         lockHealth: data.lockHealth || null,
@@ -946,6 +1069,7 @@
         workerModel: config.subagentRouting.workerModel,
         maxFanout: state.maxFanout,
         orchestratorMode: state.orchestratorMode,
+        externalAgent: { ...state.externalAgent },
       };
       lastStandard = {
         research: isModel(draft.researchModel) ? draft.researchModel : 'auto',
@@ -1098,6 +1222,61 @@
       render();
     });
   }
+  $('external-agent-enabled')?.addEventListener('change', e => {
+    if (!editable()) return;
+    const enabled = e.target?.value === 'true';
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, enabled } };
+    settingsStatus = null;
+    render();
+  });
+  $('external-agent-cli')?.addEventListener('change', e => {
+    if (!editable() || !isExtCli(e.target?.value)) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, cli: e.target.value } };
+    settingsStatus = null;
+    render();
+  });
+  $('external-agent-scope')?.addEventListener('change', e => {
+    if (!editable() || !isExtScope(e.target?.value)) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, scope: e.target.value } };
+    settingsStatus = null;
+    render();
+  });
+  $('external-agent-allow-bypass')?.addEventListener('change', e => {
+    if (!editable()) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, allowBypass: Boolean(e.target?.checked) } };
+    settingsStatus = null;
+    render();
+  });
+  $('external-agent-claude-model')?.addEventListener('input', e => {
+    if (!editable()) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, claudeModel: String(e.target?.value || '').trim() } };
+    settingsStatus = null;
+    render();
+  });
+  $('external-agent-codebuddy-model')?.addEventListener('input', e => {
+    if (!editable()) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, codebuddyModel: String(e.target?.value || '').trim() } };
+    settingsStatus = null;
+    render();
+  });
+  $('refresh-external-agents')?.addEventListener('click', async () => {
+    if (!state || busy) return;
+    busy = 'refreshExternal';
+    settingsStatus = null;
+    render();
+    try {
+      const res = await request('/api/refresh-external-agents', { csrfToken: state.csrfToken });
+      if (res.externalAgentAvailability) {
+        state.externalAgentAvailability = res.externalAgentAvailability;
+      }
+      settingsStatus = { key: 'externalAgent.refreshOk', tone: 'ok' };
+    } catch (err) {
+      settingsStatus = { key: 'feedback.saveFailed', error: toErrorInfo(err), tone: 'error' };
+    } finally {
+      busy = '';
+      render();
+    }
+  });
   for (const btn of roiScopeButtons()) {
     btn.addEventListener('click', () => {
       const next = btn.dataset.roiScope;
@@ -1115,6 +1294,7 @@
       taskTier: 'auto',
       maxFanout: 'auto',
       orchestratorMode: state.orchestratorMode,
+      externalAgent: { ...state.externalAgent },
     };
     lastStandard = { research: 'auto', worker: 'auto' };
     slugErrors = { research: false, worker: false };
@@ -1130,6 +1310,7 @@
       workerModel: state.subagentRouting.workerModel,
       maxFanout: state.maxFanout,
       orchestratorMode: state.orchestratorMode,
+      externalAgent: { ...state.externalAgent },
     };
     lastStandard = {
       research: isModel(draft.researchModel) ? draft.researchModel : 'auto',
@@ -1161,6 +1342,18 @@
       if (draft.orchestratorMode !== state.orchestratorMode) {
         payload.orchestratorMode = draft.orchestratorMode;
       }
+      const ext = state.externalAgent || DEFAULT_EXTERNAL_AGENT;
+      const draftExt = draft.externalAgent || DEFAULT_EXTERNAL_AGENT;
+      if (
+        draftExt.enabled !== ext.enabled
+        || draftExt.cli !== ext.cli
+        || draftExt.scope !== ext.scope
+        || draftExt.allowBypass !== ext.allowBypass
+        || draftExt.claudeModel !== ext.claudeModel
+        || draftExt.codebuddyModel !== ext.codebuddyModel
+      ) {
+        payload.externalAgent = { ...draftExt };
+      }
       const resData = await request('/api/settings', payload);
       const config = readSettings(resData);
       Object.assign(state, config);
@@ -1168,12 +1361,19 @@
       if (isOrchMode(resData.orchestratorMode)) {
         state.orchestratorMode = resData.orchestratorMode;
       }
+      if (resData.externalAgent) {
+        state.externalAgent = normalizeExternalAgent(resData.externalAgent);
+      }
+      if (resData.externalAgentAvailability) {
+        state.externalAgentAvailability = resData.externalAgentAvailability;
+      }
       draft = {
         ...config.settings,
         researchModel: config.subagentRouting.researchModel,
         workerModel: config.subagentRouting.workerModel,
         maxFanout: state.maxFanout,
         orchestratorMode: state.orchestratorMode,
+        externalAgent: { ...state.externalAgent },
       };
       lastStandard = {
         research: isModel(draft.researchModel) ? draft.researchModel : 'auto',
@@ -1287,6 +1487,9 @@
     const segObserver = new ResizeObserver(() => syncAllThumbs());
     if ($('task-tier')) segObserver.observe($('task-tier'));
     if ($('max-fanout')) segObserver.observe($('max-fanout'));
+    if ($('external-agent-enabled')) segObserver.observe($('external-agent-enabled'));
+    if ($('external-agent-cli')) segObserver.observe($('external-agent-cli'));
+    if ($('external-agent-scope')) segObserver.observe($('external-agent-scope'));
   }
   document.fonts?.ready?.then(() => syncAllThumbs()).catch(() => {});
 

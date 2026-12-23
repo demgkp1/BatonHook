@@ -263,7 +263,7 @@ function crc32(bytes) {
 }
 
 const forbiddenParts = new Set(['.git', '.state', '.maintenance', '.codex', '.codex-plugin', '.claude-plugin',
-  '.agents', '.gemini', '.github', 'node_modules', 'plugin_data', 'worker-settings.json', 'settings.json', 'config.json']);
+  '.agents', '.gemini', '.github', 'node_modules', 'plugin_data', 'worker-settings.json', 'settings.json', 'config.json', 'external-agent.json']);
 function zipName(raw, directory) {
   const name = directory ? raw.slice(0, -1) : raw, parts = name.split('/');
   check(name.length <= 600 && parts.length <= 20 && parts.every(part =>

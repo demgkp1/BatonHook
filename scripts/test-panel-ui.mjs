@@ -14,6 +14,10 @@ let saveError = true, updateResult = 'error', updateGate, releaseUpdate;
 const actions = {
   readPanelSettings: () => ({ model: settings.model }),
   readTaskTierSetting: () => ({ tier: settings.taskTier }),
+  readExternalAgentSetting: () => ({ enabled: false, cli: 'claude', scope: 'all', allowBypass: false, claudeModel: '', codebuddyModel: '' }),
+  resolveExternalAgentConfig: () => ({ enabled: false, cli: 'claude', scope: 'all', allowBypass: false, claudeModel: '', codebuddyModel: '', source: 'panel', envOverrides: {} }),
+  writeExternalAgentSetting: next => ({ ...next }),
+  probeExternalAgents: () => ({ checkedAt: Date.now(), agents: { claude: { available: false, version: null, path: null, error: null }, codebuddy: { available: false, version: null, path: null, error: null } } }),
   panelModelOverrides: () => overrides,
   inspectPanelInstall: () => install,
   writePanelSettings(next) { if (saveError) throw Error('fixture write failure'); settings = { ...settings, model: next.model }; return { model: settings.model }; },
@@ -68,7 +72,7 @@ try {
   assert.match(await $('model-desc').innerText(), /自动/);
   pass('preload bridge precedes app; authenticated local state GET only');
 
-  assert.equal(await page.locator('[role="radiogroup"]').count(), 2);
+  assert.equal(await page.locator('[role="radiogroup"]').count(), 5);
   assert.deepEqual(await page.locator('input[name="model"]').evaluateAll(inputs => inputs.map(i => i.value)), ['auto', 'flash', 'inherit', 'flash_lite', 'pro']);
   assert.deepEqual(await page.locator('input[name="taskTier"]').evaluateAll(inputs => inputs.map(i => i.value)), ['auto', 'S', 'M', 'L', 'XL']);
   for (const [value, descPart] of [['flash_lite', '宿主默认'], ['flash', 'High'], ['inherit', '继承当前主会话模型'], ['pro', 'XHigh']]) {

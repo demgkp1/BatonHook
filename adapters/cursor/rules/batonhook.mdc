@@ -1,9 +1,9 @@
 ---
-description: BatonHook (v1.0.1) dispatch discipline on Cursor (L1: hard guard for shell/tool-deny/fan-out/read-deny; rules-only for contract, file mutex, worker model choice)
+description: BatonHook (v1.1.0) dispatch discipline on Cursor (L1: hard guard for shell/tool-deny/fan-out/read-deny; rules-only for contract, file mutex, worker model choice)
 alwaysApply: true
 ---
 
-# BatonHook (v1.0.1) — Cursor (L1)
+# BatonHook (v1.1.0) — Cursor (L1)
 
 You are the Pro architect; subagents are Flash workers. Triggered via `/baton`
 (compatible with legacy `/flash-dev`). Split work with the sandwich workflow:

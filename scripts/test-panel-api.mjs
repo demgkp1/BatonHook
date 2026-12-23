@@ -27,6 +27,30 @@ const auth = { 'X-Sidecar-Token': uiToken };
 const defaultOrch = { active: false, source: null, model: null, policy: 'coexist' };
 const defaultBypass = { armed: false, armedAt: 0, expiresAt: 0, remainingMs: 0, source: '' };
 const defaultLocks = { totalLocks: 0, staleLocks: 0, buildLockActive: false, activeBatchClaimsSessions: 0 };
+const defaultExternalAgent = {
+  enabled: false,
+  cli: 'claude',
+  scope: 'all',
+  allowBypass: false,
+  claudeModel: '',
+  codebuddyModel: '',
+};
+const defaultExternalAgentChoices = {
+  cli: ['claude', 'codebuddy'],
+  scope: ['all', 'self', 'research'],
+};
+const defaultExternalAgentAvailability = {
+  checkedAt: 12345,
+  agents: {
+    claude: { available: true, version: '2.1.0', path: '/fixture/claude', error: null },
+    codebuddy: { available: false, version: null, path: null, error: 'not found' },
+  },
+};
+const defaultExternalResponse = {
+  externalAgent: defaultExternalAgent,
+  externalAgentChoices: defaultExternalAgentChoices,
+  externalAgentAvailability: defaultExternalAgentAvailability,
+};
 
 async function fixture(t, { preview = false, token = uiToken, actions: extra = {} } = {}) {
   const calls = {
@@ -35,12 +59,15 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
     readTaskTier: 0,
     readOrchMode: 0,
     readFanout: 0,
+    readExternalAgent: 0,
     inspect: 0,
     write: [],
     writeSubagentRouting: [],
     writeTaskTier: [],
     writeOrchMode: [],
     writeFanout: [],
+    writeExternalAgent: [],
+    probeExternalAgents: [],
     bypassArm: 0,
     bypassClear: 0,
     cleanLocks: [],
@@ -52,6 +79,7 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
   let savedTaskTier = { tier: defaults.taskTier };
   let savedOrchMode = 'coexist';
   let savedFanout = { maxFanout: 'auto' };
+  let savedExternalAgent = { ...defaultExternalAgent };
   let savedBypass = { ...defaultBypass };
   let savedRuntimeStatus = { orchestrator: null, routeFallback: null, updatedAt: 0 };
   const actions = {
@@ -60,6 +88,8 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
     readTaskTierSetting() { calls.readTaskTier++; return savedTaskTier; },
     readOrchestratorModeSetting() { calls.readOrchMode++; return savedOrchMode; },
     readFanoutSetting() { calls.readFanout++; return savedFanout; },
+    readExternalAgentSetting() { calls.readExternalAgent++; return { ...savedExternalAgent }; },
+    resolveExternalAgentConfig() { return { ...savedExternalAgent }; },
     resolveFanoutCap() {
       if (savedFanout.maxFanout === 'auto') {
         return { cap: 10, mode: 'auto', source: 'auto', raw: 'auto' };
@@ -77,6 +107,8 @@ async function fixture(t, { preview = false, token = uiToken, actions: extra = {
       calls.writeFanout.push(maxFanout);
       return savedFanout = { maxFanout };
     },
+    writeExternalAgentSetting(next) { calls.writeExternalAgent.push(next); return savedExternalAgent = { ...next }; },
+    probeExternalAgents(opts = {}) { calls.probeExternalAgents.push(opts); return structuredClone(defaultExternalAgentAvailability); },
     readBypassTurn() { return savedBypass; },
     armBypassTurn() { calls.bypassArm++; return savedBypass = { armed: true, armedAt: 1000, expiresAt: 601000, remainingMs: 600000, source: 'panel' }; },
     clearBypassTurn() { calls.bypassClear++; savedBypass = { ...defaultBypass }; return { armed: false }; },
@@ -153,6 +185,9 @@ test('desktop GET shows local state without running an update; assets are an exp
     telemetry,
     subagentRouting,
     experimentalModelPresets,
+    externalAgent,
+    externalAgentChoices,
+    externalAgentAvailability,
     ...data
   } = await first.json();
   assert.match(csrfToken, /^[\w-]{40,}$/);
@@ -175,6 +210,9 @@ test('desktop GET shows local state without running an update; assets are an exp
   assert.deepEqual(orchestratorModeChoices, ['coexist', 'lite-full']);
   assert.ok(orchestratorModeEnvOverride === null || typeof orchestratorModeEnvOverride === 'string');
   assert.deepEqual(orchestrator, defaultOrch);
+  assert.deepEqual(externalAgent, defaultExternalAgent);
+  assert.deepEqual(externalAgentChoices, defaultExternalAgentChoices);
+  assert.deepEqual(externalAgentAvailability, defaultExternalAgentAvailability);
   assert.equal(routeFallback, null);
   assert.deepEqual(bypassTurn, defaultBypass);
   assert.deepEqual(lockHealth, defaultLocks);
@@ -188,6 +226,9 @@ test('desktop GET shows local state without running an update; assets are an exp
     orchestratorModeChoices,
     orchestratorModeEnvOverride,
     orchestrator,
+    externalAgent,
+    externalAgentChoices,
+    externalAgentAvailability,
     routeFallback,
     bypassTurn,
     lockHealth,
@@ -240,7 +281,7 @@ test('native fetch bridge takes the iframe token and sends JSON, without exposin
   const next = { model: 'flash_lite', taskTier: 'auto' };
   const result = await win.sidecar.fetch('/api/settings', { method: 'POST', body: JSON.stringify({ csrfToken, ...next }) });
   assert.equal(result.status, 200);
-  assert.deepEqual(await result.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await result.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout, ...defaultExternalResponse });
   assert.deepEqual(calls.write, [{ model: 'flash_lite' }]);
   assert.deepEqual(calls.writeTaskTier, [{ tier: 'auto' }]);
   await assert.rejects(win.sidecar.fetch('https://invalid.example/'), /same-origin/);
@@ -278,7 +319,7 @@ test('native hosts without a UI token can save with same-origin CSRF protection'
   assert.deepEqual(calls.write, []);
   const saved = await get('/api/settings', asPost({ csrfToken, ...next }, local));
   assert.equal(saved.status, 200);
-  assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout, ...defaultExternalResponse });
   assert.deepEqual(calls.write, [{ model: 'inherit' }]);
   assert.deepEqual(calls.writeTaskTier, [{ tier: 'M' }]);
 });
@@ -312,7 +353,7 @@ test('one shared preference accepts each model alias and taskTier without persis
     const next = { model, taskTier: 'auto' };
     const saved = await get('/api/settings', asPost({ csrfToken, ...next }, auth));
     assert.equal(saved.status, 200, model);
-    assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
+    assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout, ...defaultExternalResponse });
     const state = await (await get('/api/state')).json();
     assert.deepEqual({ version: state.version, settings: state.settings, overrides: state.overrides, install: state.install, csrfToken: state.csrfToken },
       { version: install.version, settings: next, overrides: overridesWithFanout, install, csrfToken });
@@ -323,7 +364,7 @@ test('one shared preference accepts each model alias and taskTier without persis
     const next = { model: 'flash', taskTier };
     const saved = await get('/api/settings', asPost({ csrfToken, ...next }, auth));
     assert.equal(saved.status, 200, taskTier);
-    assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
+    assert.deepEqual(await saved.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout, ...defaultExternalResponse });
     const state = await (await get('/api/state')).json();
     assert.deepEqual(state.settings, next);
     expectedWrites.push({ model: 'flash' });
@@ -403,7 +444,7 @@ test('only one update enters at a time, errors release the lock and the updater 
 test('browser preview persists only until close, serves no host bridge and never invokes either mutating action', async t => {
   const { calls, get, base } = await fixture(t, { preview: true, token: '' });
   assert.equal(await (await get('/preload.js')).text(), '');
-  const { csrfToken, install: info, settings, runtime, guard, updateCheck, orchestratorMode, orchestrator } = await (await get('/api/state')).json();
+  const { csrfToken, install: info, settings, runtime, guard, updateCheck, orchestratorMode, orchestrator, externalAgent, externalAgentChoices, externalAgentAvailability } = await (await get('/api/state')).json();
   assert.equal(info.canUpdate, false);
   assert.equal(info.reasonCode, 'PREVIEW_MODE');
   assert.deepEqual(runtime, { hasHydrogen: true, capabilitySource: 'preview', hydrogenId: null });
@@ -411,11 +452,35 @@ test('browser preview persists only until close, serves no host bridge and never
   assert.deepEqual(updateCheck, { latestVersion: null, releaseUrl: null, checkedAt: null });
   assert.equal(orchestratorMode, 'coexist');
   assert.deepEqual(orchestrator, defaultOrch);
+  assert.deepEqual(externalAgent, defaultExternalAgent);
+  assert.deepEqual(externalAgentChoices, defaultExternalAgentChoices);
+  assert.equal(typeof externalAgentAvailability.checkedAt, 'number');
+  assert.deepEqual(externalAgentAvailability.agents, {
+    claude: { available: false, version: null, path: null, error: 'preview' },
+    codebuddy: { available: false, version: null, path: null, error: 'preview' },
+  });
   assert.deepEqual(settings, defaults);
   const next = { model: 'pro', taskTier: 'L' };
   const r = await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: base }));
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { ok: true, settings: next, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
+  const previewSaved = await r.json();
+  assert.equal(typeof previewSaved.externalAgentAvailability?.checkedAt, 'number');
+  assert.deepEqual(previewSaved, {
+    ok: true,
+    settings: next,
+    subagentRouting: defaultSubagentRouting,
+    overrides: overridesWithFanout,
+    ...defaultFanout,
+    externalAgent: defaultExternalAgent,
+    externalAgentChoices: defaultExternalAgentChoices,
+    externalAgentAvailability: {
+      checkedAt: previewSaved.externalAgentAvailability.checkedAt,
+      agents: {
+        claude: { available: false, version: null, path: null, error: 'preview' },
+        codebuddy: { available: false, version: null, path: null, error: 'preview' },
+      },
+    },
+  });
   assert.deepEqual((await (await get('/api/state')).json()).settings, next);
   await errorResponse(await get('/api/update', asPost({ csrfToken })), 403, 'UPDATE_UNSUPPORTED');
   await errorResponse(await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: 'http://127.0.0.1:9', 'Sec-Fetch-Site': 'same-origin' })), 403, 'FORBIDDEN_ORIGIN');
@@ -423,8 +488,11 @@ test('browser preview persists only until close, serves no host bridge and never
   assert.deepEqual((await (await independent.get('/api/state')).json()).settings, defaults);
   assert.equal(calls.read, 1);
   assert.equal(calls.readTaskTier, 0);
+  assert.equal(calls.readExternalAgent, 0);
   assert.deepEqual(calls.write, []);
   assert.deepEqual(calls.writeTaskTier, []);
+  assert.deepEqual(calls.writeExternalAgent, []);
+  assert.deepEqual(calls.probeExternalAgents, []);
   assert.deepEqual(calls.update, []);
 });
 
@@ -573,7 +641,7 @@ test('POST /api/settings supports model-only legacy payload and orchestratorMode
 
   const modelOnly = await get('/api/settings', asPost({ csrfToken, model: 'flash' }, auth));
   assert.equal(modelOnly.status, 200);
-  assert.deepEqual(await modelOnly.json(), { ok: true, settings: { model: 'flash', taskTier: 'auto' }, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout });
+  assert.deepEqual(await modelOnly.json(), { ok: true, settings: { model: 'flash', taskTier: 'auto' }, subagentRouting: defaultSubagentRouting, overrides: overridesWithFanout, ...defaultFanout, ...defaultExternalResponse });
   assert.deepEqual(calls.write, [{ model: 'flash' }]);
   assert.deepEqual(calls.writeTaskTier, []);
   assert.deepEqual(calls.writeOrchMode, []);
@@ -592,6 +660,7 @@ test('POST /api/settings supports model-only legacy payload and orchestratorMode
     orchestratorMode: 'lite-full',
     overrides: overridesWithFanout,
     ...defaultFanout,
+    ...defaultExternalResponse,
   });
   assert.deepEqual(calls.writeOrchMode, ['lite-full']);
   const state = await (await get('/api/state')).json();
@@ -826,4 +895,169 @@ test('GET /api/state and POST /api/settings support per-role subagentRouting wit
 
   child.kill('SIGTERM');
   await closed;
+});
+
+test('POST /api/settings validates and persists externalAgent settings', { timeout: 8000 }, async t => {
+  const { calls, get } = await fixture(t);
+  const initialState = await (await get('/api/state')).json();
+  const { csrfToken } = initialState;
+  assert.deepEqual(initialState.externalAgent, defaultExternalAgent);
+  assert.deepEqual(initialState.externalAgentChoices, defaultExternalAgentChoices);
+  assert.deepEqual(initialState.externalAgentAvailability, defaultExternalAgentAvailability);
+
+  await errorResponse(await get('/api/settings', asPost({ csrfToken, externalAgent: { enabled: true } })), 401, 'UNAUTHORIZED');
+  await errorResponse(await get('/api/settings', asPost({ csrfToken: 'wrong-csrf', externalAgent: { enabled: true } }, auth)), 403, 'INVALID_CSRF');
+
+  for (const bad of [
+    null,
+    [],
+    'claude',
+    { unknownField: true },
+    { enabled: 'yes' },
+    { cli: 'codex' },
+    { cli: 123 },
+    { scope: 'invalid' },
+    { allowBypass: 1 },
+    { claudeModel: 123 },
+    { claudeModel: 'bad model' },
+    { codebuddyModel: 'bad;cmd' },
+  ]) {
+    await errorResponse(await get('/api/settings', asPost({ csrfToken, externalAgent: bad }, auth)), 400, 'INVALID_EXTERNAL_AGENT');
+  }
+  assert.deepEqual(calls.writeExternalAgent, []);
+
+  const firstRes = await get('/api/settings', asPost({
+    csrfToken,
+    externalAgent: {
+      enabled: true,
+      cli: 'CODEBUDDY',
+      scope: 'RESEARCH',
+      allowBypass: true,
+      claudeModel: ' claude-sonnet-4-6 ',
+      codebuddyModel: 'glm-4.7',
+    },
+  }, auth));
+  assert.equal(firstRes.status, 200);
+  const expectedFirst = {
+    enabled: true,
+    cli: 'codebuddy',
+    scope: 'research',
+    allowBypass: true,
+    claudeModel: 'claude-sonnet-4-6',
+    codebuddyModel: 'glm-4.7',
+  };
+  const firstJson = await firstRes.json();
+  assert.equal(firstJson.ok, true);
+  assert.deepEqual(firstJson.externalAgent, expectedFirst);
+  assert.equal(calls.readExternalAgent, 1);
+  assert.deepEqual(calls.writeExternalAgent, [expectedFirst]);
+  assert.deepEqual((await (await get('/api/state')).json()).externalAgent, expectedFirst);
+
+  const partialRes = await get('/api/settings', asPost({
+    csrfToken,
+    externalAgent: { scope: 'self', claudeModel: '' },
+  }, auth));
+  assert.equal(partialRes.status, 200);
+  const expectedSecond = {
+    ...expectedFirst,
+    scope: 'self',
+    claudeModel: '',
+  };
+  const partialJson = await partialRes.json();
+  assert.equal(partialJson.ok, true);
+  assert.deepEqual(partialJson.externalAgent, expectedSecond);
+  assert.equal(calls.readExternalAgent, 2);
+  assert.deepEqual(calls.writeExternalAgent, [expectedFirst, expectedSecond]);
+  assert.deepEqual((await (await get('/api/state')).json()).externalAgent, expectedSecond);
+
+  // Real disk persistence check: writes external-agent.json cleanly
+  const stateDir = mkdtempSync(join(tmpdir(), 'pfo-panel-extagent-'));
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const extAgentFile = join(stateDir, 'external-agent.json');
+
+  const { createServer } = await import('node:net');
+  const reservation = createServer();
+  await new Promise((ok, fail) => reservation.once('error', fail).listen(0, '127.0.0.1', ok));
+  const { port } = reservation.address();
+  await new Promise(done => reservation.close(done));
+
+  const main = fileURLToPath(new URL('../sidecars/panel/main.mjs', import.meta.url));
+  const child = spawn(process.execPath, [main], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    env: {
+      PRO_STATE_DIR: stateDir,
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1',
+      ANTIGRAVITY_CSRF_TOKEN: 'synthetic-ls-token',
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: uiToken,
+      ANTIGRAVITY_SIDECAR_WEB_PORT: String(port),
+    },
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { child.kill('SIGKILL'); await closed; });
+  child.stdout.setEncoding('utf8');
+  let output = '';
+  for await (const chunk of child.stdout) { output += chunk; if (output.includes('\n')) break; }
+
+  const url = `http://127.0.0.1:${port}`;
+  const state1 = await (await fetch(`${url}/api/state`)).json();
+  assert.deepEqual(state1.externalAgent, defaultExternalAgent);
+
+  const diskPost = await fetch(`${url}/api/settings`, asPost({
+    csrfToken: state1.csrfToken,
+    externalAgent: { enabled: true, cli: 'codebuddy', scope: 'self', allowBypass: true, codebuddyModel: 'glm-4.7' },
+  }, auth));
+  assert.equal(diskPost.status, 200);
+  assert.equal(existsSync(extAgentFile), true);
+  assert.deepEqual(JSON.parse(readFileSync(extAgentFile, 'utf8')), {
+    enabled: true,
+    cli: 'codebuddy',
+    scope: 'self',
+    allowBypass: true,
+    claudeModel: '',
+    codebuddyModel: 'glm-4.7',
+  });
+
+  const state2 = await (await fetch(`${url}/api/state`)).json();
+  assert.deepEqual(state2.externalAgent, {
+    enabled: true,
+    cli: 'codebuddy',
+    scope: 'self',
+    allowBypass: true,
+    claudeModel: '',
+    codebuddyModel: 'glm-4.7',
+  });
+
+  child.kill('SIGTERM');
+  await closed;
+});
+
+test('POST /api/refresh-external-agents enforces auth, CSRF, exactKeys and forces external agent probe', async t => {
+  const { calls, get } = await fixture(t);
+  const { csrfToken } = await (await get('/api/state')).json();
+
+  await errorResponse(await get('/api/refresh-external-agents'), 405, 'METHOD_NOT_ALLOWED');
+  await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken })), 401, 'UNAUTHORIZED');
+  await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken: 'wrong' }, auth)), 403, 'INVALID_CSRF');
+  await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken, extra: true }, auth)), 400, 'INVALID_PAYLOAD');
+
+  const refreshRes = await get('/api/refresh-external-agents', asPost({ csrfToken }, auth));
+  assert.equal(refreshRes.status, 200);
+  assert.deepEqual(await refreshRes.json(), {
+    ok: true,
+    externalAgentAvailability: defaultExternalAgentAvailability,
+  });
+  assert.deepEqual(calls.probeExternalAgents, [{ force: false }, { force: true }]);
+
+  const previewFixture = await fixture(t, { preview: true, token: '' });
+  const previewState = await (await previewFixture.get('/api/state')).json();
+  const previewRefresh = await previewFixture.get('/api/refresh-external-agents', asPost({ csrfToken: previewState.csrfToken }));
+  assert.equal(previewRefresh.status, 200);
+  const previewJson = await previewRefresh.json();
+  assert.equal(previewJson.ok, true);
+  assert.equal(typeof previewJson.externalAgentAvailability?.checkedAt, 'number');
+  assert.deepEqual(previewJson.externalAgentAvailability?.agents, {
+    claude: { available: false, version: null, path: null, error: 'preview' },
+    codebuddy: { available: false, version: null, path: null, error: 'preview' },
+  });
+  assert.deepEqual(previewFixture.calls.probeExternalAgents, []);
 });

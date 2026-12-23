@@ -386,7 +386,7 @@ try {
     }
   });
 
-  await test('4. S1 physical protection covers all 7 state files via write_file and shell redirection', () => {
+  await test('4. S1 physical protection covers all 8 state files via write_file and shell redirection', () => {
     const expectedProtected = [
       'mode.json',
       'bypass-turn.json',
@@ -395,8 +395,9 @@ try {
       'orchestrator-mode.json',
       'worker-settings.json',
       'subagent-routing.json',
+      'external-agent.json',
     ];
-    assert.equal(lib.PROTECTED_STATE_FILES.length, 7);
+    assert.equal(lib.PROTECTED_STATE_FILES.length, 8);
     assert.deepEqual([...lib.PROTECTED_STATE_FILES].sort(), [...expectedProtected].sort());
 
     for (const name of expectedProtected) {

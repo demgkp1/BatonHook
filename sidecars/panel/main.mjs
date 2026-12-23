@@ -13,8 +13,12 @@ import {
 } from '../../scripts/env.mjs';
 import {
   CAPABILITIES_FILE,
+  DEFAULT_EXTERNAL_AGENT_SETTING,
   DEFAULT_FANOUT_SAFETY_CAP,
   EXPERIMENTAL_MODEL_PRESETS,
+  EXTERNAL_AGENT_CLI_CHOICES,
+  EXTERNAL_AGENT_MODEL_RE,
+  EXTERNAL_AGENT_SCOPE_CHOICES,
   FANOUT_PANEL_CHOICES,
   INVOCABLE_SUBAGENT_MODELS,
   ORCHESTRATOR_MODE_CHOICES,
@@ -31,14 +35,18 @@ import {
   isValidSubagentModelValue,
   normalizeSubagentModelValue,
   panelModelOverrides,
+  probeExternalAgents,
   readBypassTurn,
+  readExternalAgentSetting,
   readFanoutSetting,
   readOrchestratorModeSetting,
   readPanelSettings,
   readRuntimeStatus,
   readSubagentRouting,
   readTaskTierSetting,
+  resolveExternalAgentConfig,
   resolveFanoutCap,
+  writeExternalAgentSetting,
   writeFanoutSetting,
   writeOrchestratorModeSetting,
   writePanelSettings,
@@ -64,6 +72,7 @@ const API_METHODS = new Map([
   ['/api/bypass-turn', 'POST'],
   ['/api/clean-locks', 'POST'],
   ['/api/reset-fallback', 'POST'],
+  ['/api/refresh-external-agents', 'POST'],
 ]);
 const DEFAULT_BYPASS_TURN = Object.freeze({
   armed: false,
@@ -78,6 +87,93 @@ const DEFAULT_LOCK_HEALTH = Object.freeze({
   buildLockActive: false,
   activeBatchClaimsSessions: 0,
 });
+const EXTERNAL_AGENT_KEYS = Object.freeze([
+  'enabled',
+  'cli',
+  'scope',
+  'allowBypass',
+  'claudeModel',
+  'codebuddyModel',
+]);
+const EXTERNAL_AGENT_KEY_SET = new Set(EXTERNAL_AGENT_KEYS);
+function pickExternalAgent(raw) {
+  const src = raw && typeof raw === 'object' ? raw : DEFAULT_EXTERNAL_AGENT_SETTING;
+  return {
+    enabled: Boolean(src.enabled),
+    cli: typeof src.cli === 'string' && EXTERNAL_AGENT_CLI_CHOICES.includes(src.cli.trim().toLowerCase())
+      ? src.cli.trim().toLowerCase()
+      : DEFAULT_EXTERNAL_AGENT_SETTING.cli,
+    scope: typeof src.scope === 'string' && EXTERNAL_AGENT_SCOPE_CHOICES.includes(src.scope.trim().toLowerCase())
+      ? src.scope.trim().toLowerCase()
+      : DEFAULT_EXTERNAL_AGENT_SETTING.scope,
+    allowBypass: Boolean(src.allowBypass),
+    claudeModel: typeof src.claudeModel === 'string' ? src.claudeModel.trim() : '',
+    codebuddyModel: typeof src.codebuddyModel === 'string' ? src.codebuddyModel.trim() : '',
+  };
+}
+function previewExternalAgentAvailability() {
+  return {
+    checkedAt: Date.now(),
+    agents: {
+      claude: { available: false, version: null, path: null, error: 'preview' },
+      codebuddy: { available: false, version: null, path: null, error: 'preview' },
+    },
+  };
+}
+function emptyExternalAgentAvailability() {
+  return {
+    checkedAt: 0,
+    agents: {
+      claude: { available: false, version: null, path: null, error: 'unavailable' },
+      codebuddy: { available: false, version: null, path: null, error: 'unavailable' },
+    },
+  };
+}
+function validateExternalAgentPatch(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    reject(400, 'INVALID_EXTERNAL_AGENT', '外部 Agent 配置必须为对象。');
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    reject(400, 'INVALID_EXTERNAL_AGENT', '外部 Agent 配置必须为普通对象。');
+  }
+  const keys = Object.keys(value);
+  if (!keys.every(k => EXTERNAL_AGENT_KEY_SET.has(k))) {
+    reject(400, 'INVALID_EXTERNAL_AGENT', '外部 Agent 配置包含不支持的字段。');
+  }
+  const patch = {};
+  if (Object.hasOwn(value, 'enabled')) {
+    if (typeof value.enabled !== 'boolean') reject(400, 'INVALID_EXTERNAL_AGENT', 'enabled 必须为布尔值。');
+    patch.enabled = value.enabled;
+  }
+  if (Object.hasOwn(value, 'cli')) {
+    if (typeof value.cli !== 'string' || !EXTERNAL_AGENT_CLI_CHOICES.includes(value.cli.trim().toLowerCase())) {
+      reject(400, 'INVALID_EXTERNAL_AGENT', 'cli 枚举值无效。');
+    }
+    patch.cli = value.cli.trim().toLowerCase();
+  }
+  if (Object.hasOwn(value, 'scope')) {
+    if (typeof value.scope !== 'string' || !EXTERNAL_AGENT_SCOPE_CHOICES.includes(value.scope.trim().toLowerCase())) {
+      reject(400, 'INVALID_EXTERNAL_AGENT', 'scope 枚举值无效。');
+    }
+    patch.scope = value.scope.trim().toLowerCase();
+  }
+  if (Object.hasOwn(value, 'allowBypass')) {
+    if (typeof value.allowBypass !== 'boolean') reject(400, 'INVALID_EXTERNAL_AGENT', 'allowBypass 必须为布尔值。');
+    patch.allowBypass = value.allowBypass;
+  }
+  for (const field of ['claudeModel', 'codebuddyModel']) {
+    if (Object.hasOwn(value, field)) {
+      if (typeof value[field] !== 'string') reject(400, 'INVALID_EXTERNAL_AGENT', `${field} 必须为字符串。`);
+      const trimmed = value[field].trim();
+      if (trimmed !== '' && !EXTERNAL_AGENT_MODEL_RE.test(trimmed)) {
+        reject(400, 'INVALID_EXTERNAL_AGENT', `${field} 模型 ID 格式无效。`);
+      }
+      patch[field] = trimmed;
+    }
+  }
+  return patch;
+}
 function emptyTelemetryBucket() {
   return {
     readsAllowed: 0,
@@ -123,6 +219,10 @@ const installed = {
   resolveFanoutCap,
   readOrchestratorModeSetting,
   writeOrchestratorModeSetting,
+  readExternalAgentSetting,
+  writeExternalAgentSetting,
+  resolveExternalAgentConfig,
+  probeExternalAgents,
   readBypassTurn,
   armBypassTurn,
   clearBypassTurn,
@@ -337,10 +437,11 @@ function normalizeMaxFanout(value) {
 }
 
 function checkSettingsPayload(data) {
-  const allowed = new Set(['csrfToken', 'model', 'researchModel', 'workerModel', 'taskTier', 'orchestratorMode', 'maxFanout']);
+  const allowed = new Set(['csrfToken', 'model', 'researchModel', 'workerModel', 'taskTier', 'orchestratorMode', 'maxFanout', 'externalAgent']);
   const keys = Object.keys(data);
   const hasAnyModel = Object.hasOwn(data, 'model') || Object.hasOwn(data, 'researchModel') || Object.hasOwn(data, 'workerModel');
-  if (!Object.hasOwn(data, 'csrfToken') || !hasAnyModel || !keys.every(k => allowed.has(k))) {
+  const hasExternalAgent = Object.hasOwn(data, 'externalAgent');
+  if (!Object.hasOwn(data, 'csrfToken') || (!hasAnyModel && !hasExternalAgent) || !keys.every(k => allowed.has(k))) {
     reject(400, 'INVALID_PAYLOAD', '请求字段无效。');
   }
 }
@@ -363,6 +464,10 @@ function panelHandler({ preview, uiToken, actions }) {
     resolveFanoutCap: actions?.resolveFanoutCap ?? installed.resolveFanoutCap,
     readOrchestratorModeSetting: actions?.readOrchestratorModeSetting ?? installed.readOrchestratorModeSetting,
     writeOrchestratorModeSetting: actions?.writeOrchestratorModeSetting ?? installed.writeOrchestratorModeSetting,
+    readExternalAgentSetting: actions?.readExternalAgentSetting ?? installed.readExternalAgentSetting,
+    writeExternalAgentSetting: actions?.writeExternalAgentSetting ?? installed.writeExternalAgentSetting,
+    resolveExternalAgentConfig: actions?.resolveExternalAgentConfig ?? installed.resolveExternalAgentConfig,
+    probeExternalAgents: actions?.probeExternalAgents ?? installed.probeExternalAgents,
     readBypassTurn: actions?.readBypassTurn ?? installed.readBypassTurn,
     armBypassTurn: actions?.armBypassTurn ?? installed.armBypassTurn,
     clearBypassTurn: actions?.clearBypassTurn ?? installed.clearBypassTurn,
@@ -378,6 +483,7 @@ function panelHandler({ preview, uiToken, actions }) {
   let previewTaskTier = 'auto';
   let previewMaxFanout = 'auto';
   let previewOrchestratorMode = 'coexist';
+  let previewExternalAgent = { ...DEFAULT_EXTERNAL_AGENT_SETTING };
   let previewBypassTurn = { ...DEFAULT_BYPASS_TURN };
   let updating = false;
   async function inspect() {
@@ -482,6 +588,12 @@ function panelHandler({ preview, uiToken, actions }) {
         const telemetry = preview
           ? emptyTelemetry(7)
           : safeSync(() => resolvedActions.summarizeTelemetry({ days: 7 }) ?? emptyTelemetry(7), emptyTelemetry(7));
+        const externalAgent = preview
+          ? { ...previewExternalAgent }
+          : pickExternalAgent(safeSync(() => resolvedActions.resolveExternalAgentConfig(), DEFAULT_EXTERNAL_AGENT_SETTING));
+        const externalAgentAvailability = preview
+          ? previewExternalAgentAvailability()
+          : await Promise.resolve().then(() => resolvedActions.probeExternalAgents({ force: false })).catch(() => emptyExternalAgentAvailability());
         json(res, 200, {
           version: install.version || PLUGIN_VERSION,
           settings,
@@ -500,6 +612,12 @@ function panelHandler({ preview, uiToken, actions }) {
           orchestratorModeChoices: ORCHESTRATOR_MODE_CHOICES,
           orchestratorModeEnvOverride,
           orchestrator,
+          externalAgent,
+          externalAgentChoices: {
+            cli: [...EXTERNAL_AGENT_CLI_CHOICES],
+            scope: [...EXTERNAL_AGENT_SCOPE_CHOICES],
+          },
+          externalAgentAvailability,
           routeFallback,
           bypassTurn,
           lockHealth,
@@ -523,7 +641,9 @@ function panelHandler({ preview, uiToken, actions }) {
         const hasTaskTier = Object.hasOwn(data, 'taskTier');
         const hasOrchMode = Object.hasOwn(data, 'orchestratorMode');
         const hasMaxFanout = Object.hasOwn(data, 'maxFanout');
+        const hasExternalAgent = Object.hasOwn(data, 'externalAgent');
         const normalizedMaxFanout = hasMaxFanout ? normalizeMaxFanout(data.maxFanout) : null;
+        const externalAgentPatch = hasExternalAgent ? validateExternalAgentPatch(data.externalAgent) : null;
         if (hasModel && data.model !== 'auto' && !INVOCABLE_SUBAGENT_MODELS.has(data.model)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
         if (hasResearchModel && !isValidSubagentModelValue(data.researchModel)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
         if (hasWorkerModel && !isValidSubagentModelValue(data.workerModel)) reject(400, 'INVALID_MODEL', '未知的子代理档位。');
@@ -537,24 +657,26 @@ function panelHandler({ preview, uiToken, actions }) {
         let settings;
         let subagentRouting;
         let savedOrchestratorMode;
+        let externalAgentOverride;
         if (preview) {
           if (hasSubagentRouting) {
             memorySubagentRouting = {
               researchModel: hasResearchModel ? normalizeSubagentModelValue(data.researchModel) : memorySubagentRouting.researchModel,
               workerModel: hasWorkerModel ? normalizeSubagentModelValue(data.workerModel) : memorySubagentRouting.workerModel,
             };
-          } else {
+          } else if (hasModel) {
             memorySettings = { model: data.model };
           }
           if (hasTaskTier) previewTaskTier = data.taskTier;
           if (hasOrchMode) previewOrchestratorMode = data.orchestratorMode;
           if (hasMaxFanout) previewMaxFanout = normalizedMaxFanout;
+          if (hasExternalAgent) previewExternalAgent = { ...previewExternalAgent, ...externalAgentPatch };
           subagentRouting = { ...memorySubagentRouting };
           const alignedModel = hasSubagentRouting
             ? ((subagentRouting.workerModel === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(subagentRouting.workerModel))
               ? subagentRouting.workerModel
               : (memorySettings?.model ?? (hasModel ? data.model : 'auto')))
-            : data.model;
+            : (hasModel ? data.model : (memorySettings?.model ?? ((subagentRouting.workerModel === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(subagentRouting.workerModel)) ? subagentRouting.workerModel : 'auto')));
           settings = { model: alignedModel, taskTier: previewTaskTier };
           if (hasOrchMode) savedOrchestratorMode = previewOrchestratorMode;
         } else {
@@ -572,10 +694,14 @@ function panelHandler({ preview, uiToken, actions }) {
               const existingPanel = await resolvedActions.readPanelSettings();
               savedModelValue = existingPanel.model;
             }
-          } else {
+          } else if (hasModel) {
             const savedModel = await resolvedActions.writePanelSettings({ model: data.model });
             subagentRouting = await resolvedActions.readSubagentRouting();
             savedModelValue = savedModel.model;
+          } else {
+            const existingPanel = await resolvedActions.readPanelSettings();
+            subagentRouting = await resolvedActions.readSubagentRouting();
+            savedModelValue = existingPanel.model;
           }
           const savedTier = hasTaskTier
             ? await resolvedActions.writeTaskTierSetting({ tier: data.taskTier })
@@ -586,6 +712,14 @@ function panelHandler({ preview, uiToken, actions }) {
           }
           if (hasMaxFanout) {
             await resolvedActions.writeFanoutSetting(normalizedMaxFanout);
+          }
+          if (hasExternalAgent) {
+            const currentExternal = pickExternalAgent(
+              safeSync(() => resolvedActions.readExternalAgentSetting(), DEFAULT_EXTERNAL_AGENT_SETTING)
+            );
+            const mergedExternal = { ...currentExternal, ...externalAgentPatch };
+            const writtenExternal = await resolvedActions.writeExternalAgentSetting(mergedExternal);
+            externalAgentOverride = writtenExternal ?? mergedExternal;
           }
           settings = { model: savedModelValue, taskTier: savedTier?.tier ?? 'auto' };
         }
@@ -607,6 +741,16 @@ function panelHandler({ preview, uiToken, actions }) {
           overrides: resolvedOverrides,
           fanoutInfo,
         });
+        const externalAgent = preview
+          ? { ...previewExternalAgent }
+          : pickExternalAgent(
+            externalAgentOverride !== undefined
+              ? externalAgentOverride
+              : safeSync(() => resolvedActions.resolveExternalAgentConfig(), DEFAULT_EXTERNAL_AGENT_SETTING)
+          );
+        const externalAgentAvailability = preview
+          ? previewExternalAgentAvailability()
+          : await Promise.resolve().then(() => resolvedActions.probeExternalAgents({ force: false })).catch(() => emptyExternalAgentAvailability());
         const responseBody = {
           ok: true,
           settings,
@@ -616,6 +760,12 @@ function panelHandler({ preview, uiToken, actions }) {
           effectiveFanoutCap: fanoutInfo.cap,
           fanoutMode: fanoutInfo.mode,
           fanoutSource: fanoutInfo.source,
+          externalAgent,
+          externalAgentChoices: {
+            cli: [...EXTERNAL_AGENT_CLI_CHOICES],
+            scope: [...EXTERNAL_AGENT_SCOPE_CHOICES],
+          },
+          externalAgentAvailability,
           ...(Object.keys(envVarNames).length > 0 ? { envVarNames } : {}),
         };
         if (hasOrchMode) responseBody.orchestratorMode = savedOrchestratorMode;
@@ -673,6 +823,14 @@ function panelHandler({ preview, uiToken, actions }) {
           ? { cleared: true, clearedSessions: 0 }
           : await resolvedActions.clearRouteFallbackStatus();
         json(res, 200, { ok: true, result, routeFallback: null });
+        return;
+      }
+      if (path === '/api/refresh-external-agents') {
+        exactKeys(data, ['csrfToken']);
+        const externalAgentAvailability = preview
+          ? previewExternalAgentAvailability()
+          : await resolvedActions.probeExternalAgents({ force: true });
+        json(res, 200, { ok: true, externalAgentAvailability });
         return;
       }
       exactKeys(data, ['csrfToken']);
