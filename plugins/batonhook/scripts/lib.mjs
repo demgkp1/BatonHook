@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Shared helpers for BatonHook (v1.1.0) hooks.
+ * Shared helpers for BatonHook (v1.1.1) hooks.
  *
  * Design rules:
  *  - Hook reads fail safely. An explicit settings save must instead surface
@@ -1111,9 +1111,34 @@ function normalizeFanoutChoice(value) {
   throw new TypeError(`Max fanout must be one of: ${FANOUT_PANEL_CHOICES.join(', ')}`);
 }
 
-export const EXTERNAL_AGENT_CLI_CHOICES = Object.freeze(['claude', 'codebuddy']);
+export const EXTERNAL_AGENT_CLI_CHOICES = Object.freeze([
+  'claude',
+  'codebuddy',
+  'codex',
+  'gemini',
+  'qwen',
+  'opencode',
+  'local',
+]);
+const EXTERNAL_AGENT_BINARY_CLIS = Object.freeze([
+  'claude',
+  'codebuddy',
+  'codex',
+  'gemini',
+  'qwen',
+  'opencode',
+]);
 export const EXTERNAL_AGENT_SCOPE_CHOICES = Object.freeze(['all', 'self', 'research']);
-export const EXTERNAL_AGENT_MODEL_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+export const EXTERNAL_AGENT_MODEL_RE = /^[a-z0-9][a-z0-9._:/#-]{0,127}$/i;
+export const EXTERNAL_AGENT_LOCAL_PRESETS = Object.freeze({
+  ollama: 'http://127.0.0.1:11434',
+  strata: 'http://127.0.0.1:8080',
+  vllm: 'http://127.0.0.1:8000',
+  lmstudio: 'http://127.0.0.1:1234',
+});
+export const EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES = Object.freeze([1, 2, 4]);
+export const EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES = Object.freeze([16384, 32768, 65536, 131072]);
+export const EXTERNAL_AGENT_BASE_URL_CLIS = Object.freeze(['claude', 'codex', 'qwen', 'local']);
 export const DEFAULT_EXTERNAL_AGENT_SETTING = Object.freeze({
   enabled: false,
   cli: 'claude',
@@ -1121,17 +1146,129 @@ export const DEFAULT_EXTERNAL_AGENT_SETTING = Object.freeze({
   allowBypass: false,
   claudeModel: '',
   codebuddyModel: '',
+  codexModel: '',
+  geminiModel: '',
+  qwenModel: '',
+  opencodeModel: '',
+  localModel: '',
+  claudeBaseUrl: '',
+  codexBaseUrl: '',
+  qwenBaseUrl: '',
+  localBaseUrl: 'http://127.0.0.1:8080',
+  localMaxConcurrency: 1,
+  localContextTokens: 32768,
+  localStripThinking: true,
 });
-const EXTERNAL_AGENT_SETTING_KEYS = Object.freeze([
-  'enabled',
-  'cli',
-  'scope',
-  'allowBypass',
-  'claudeModel',
-  'codebuddyModel',
-]);
+const EXTERNAL_AGENT_SETTING_KEYS = Object.freeze(Object.keys(DEFAULT_EXTERNAL_AGENT_SETTING));
 const EXTERNAL_AGENT_SETTINGS_FILE = path.join(path.dirname(TASK_TIER_FILE), 'external-agent.json');
 const EXTERNAL_AGENT_CACHE_TTL_MS = 5 * 60 * 1000;
+const EXTERNAL_AGENT_LOCAL_CACHE_TTL_MS = 15 * 1000;
+
+export function checkedBaseUrl(raw, { allowEmpty = true } = {}) {
+  if (raw === undefined || raw === null || raw === '') {
+    return allowEmpty
+      ? { ok: true, value: '', error: '' }
+      : { ok: false, value: '', error: 'Base URL is required' };
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, value: '', error: 'Base URL must be a string' };
+  }
+  if (/[\x00-\x1f\x7f]/.test(raw)) {
+    return { ok: false, value: '', error: 'Base URL must not contain control characters' };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return allowEmpty
+      ? { ok: true, value: '', error: '' }
+      : { ok: false, value: '', error: 'Base URL is required' };
+  }
+  if (/\s/.test(trimmed)) {
+    return { ok: false, value: '', error: 'Base URL must not contain whitespace' };
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, value: '', error: 'Invalid base URL' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, value: '', error: 'Base URL must use http: or https:' };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, value: '', error: 'Base URL must include a hostname' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, value: '', error: 'Base URL must not embed credentials' };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, value: '', error: 'Base URL must not include query or fragment' };
+  }
+  let pathname = parsed.pathname.replace(/\/+$/, '');
+  while (/\/v1$/i.test(pathname)) {
+    pathname = pathname.slice(0, -3).replace(/\/+$/, '');
+  }
+  return { ok: true, value: `${parsed.origin}${pathname}`, error: '' };
+}
+
+export function normalizeBaseUrl(raw, fallback = '') {
+  const checked = checkedBaseUrl(raw, { allowEmpty: false });
+  return checked.ok ? checked.value : fallback;
+}
+
+export function isLoopbackUrl(urlStr) {
+  if (typeof urlStr !== 'string' || !urlStr.trim()) return false;
+  try {
+    const parsed = new URL(urlStr.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+export function getExternalAgentModel(config, cli) {
+  if (!config || typeof config !== 'object') return '';
+  const target = String(cli || config.cli || '').trim().toLowerCase();
+  if (!EXTERNAL_AGENT_CLI_CHOICES.includes(target)) return '';
+  const raw = config[`${target}Model`];
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+export function getExternalAgentBaseUrl(config, cli) {
+  if (!config || typeof config !== 'object') return '';
+  const target = String(cli || config.cli || '').trim().toLowerCase();
+  if (!EXTERNAL_AGENT_BASE_URL_CLIS.includes(target)) return '';
+  const fallback = target === 'local' ? DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl : '';
+  const raw = config[`${target}BaseUrl`];
+  if (typeof raw !== 'string' || !raw.trim()) return fallback;
+  return normalizeBaseUrl(raw, fallback);
+}
+
+export function getExternalAgentApiKey(env = process.env, cli = 'local') {
+  if (!env || typeof env !== 'object') return '';
+  const target = String(cli || 'local').trim().toLowerCase();
+  const candidates = [];
+  if (target === 'local') {
+    candidates.push(readBatonEnv('LOCAL_API_KEY', { env }), env.OPENAI_API_KEY);
+  } else if (target === 'claude') {
+    candidates.push(readBatonEnv('CLAUDE_API_KEY', { env }), env.ANTHROPIC_API_KEY);
+  } else if (target === 'codex') {
+    candidates.push(readBatonEnv('CODEX_API_KEY', { env }), env.OPENAI_API_KEY);
+  } else if (target === 'qwen') {
+    candidates.push(readBatonEnv('QWEN_API_KEY', { env }), env.OPENAI_API_KEY, env.DASHSCOPE_API_KEY);
+  } else if (target === 'gemini') {
+    candidates.push(readBatonEnv('GEMINI_API_KEY', { env }), env.GEMINI_API_KEY, env.GOOGLE_API_KEY);
+  } else if (target === 'opencode') {
+    candidates.push(readBatonEnv('OPENCODE_API_KEY', { env }), env.OPENAI_API_KEY, env.ANTHROPIC_API_KEY);
+  } else if (target === 'codebuddy') {
+    candidates.push(readBatonEnv('CODEBUDDY_API_KEY', { env }));
+  }
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
 
 function normalizeExternalAgentModel(value, fieldName) {
   if (value === undefined || value === null || value === '') return '';
@@ -1146,6 +1283,22 @@ function normalizeExternalAgentModel(value, fieldName) {
   return trimmed;
 }
 
+function normalizeExternalAgentBaseUrlField(value, fieldName, defaultVal = '') {
+  if (value === undefined || value === null) return defaultVal;
+  if (typeof value !== 'string') {
+    throw new TypeError(`${fieldName} must be a string`);
+  }
+  if (/[\x00-\x1f\x7f]/.test(value)) {
+    throw new TypeError(`${fieldName} must not contain control characters`);
+  }
+  if (!value.trim()) return defaultVal;
+  const checked = checkedBaseUrl(value, { allowEmpty: false });
+  if (!checked.ok) {
+    throw new TypeError(`${fieldName}: ${checked.error}`);
+  }
+  return checked.value;
+}
+
 export function checkedExternalAgentSetting(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError('External agent setting must be an object');
@@ -1154,25 +1307,82 @@ export function checkedExternalAgentSetting(value) {
   if (!keys.every((k) => EXTERNAL_AGENT_SETTING_KEYS.includes(k))) {
     throw new TypeError(`External agent setting allows only keys: ${EXTERNAL_AGENT_SETTING_KEYS.join(', ')}`);
   }
-  const enabled = Object.hasOwn(value, 'enabled') ? value.enabled : false;
+  const enabled = Object.hasOwn(value, 'enabled') ? value.enabled : DEFAULT_EXTERNAL_AGENT_SETTING.enabled;
   if (typeof enabled !== 'boolean') {
     throw new TypeError('enabled must be a boolean');
   }
-  const cli = Object.hasOwn(value, 'cli') ? String(value.cli).trim().toLowerCase() : 'claude';
+  const cli = Object.hasOwn(value, 'cli') ? String(value.cli).trim().toLowerCase() : DEFAULT_EXTERNAL_AGENT_SETTING.cli;
   if (!EXTERNAL_AGENT_CLI_CHOICES.includes(cli)) {
     throw new TypeError(`cli must be one of: ${EXTERNAL_AGENT_CLI_CHOICES.join(', ')}`);
   }
-  const scope = Object.hasOwn(value, 'scope') ? String(value.scope).trim().toLowerCase() : 'all';
+  const scope = Object.hasOwn(value, 'scope') ? String(value.scope).trim().toLowerCase() : DEFAULT_EXTERNAL_AGENT_SETTING.scope;
   if (!EXTERNAL_AGENT_SCOPE_CHOICES.includes(scope)) {
     throw new TypeError(`scope must be one of: ${EXTERNAL_AGENT_SCOPE_CHOICES.join(', ')}`);
   }
-  const allowBypass = Object.hasOwn(value, 'allowBypass') ? value.allowBypass : false;
+  const allowBypass = Object.hasOwn(value, 'allowBypass') ? value.allowBypass : DEFAULT_EXTERNAL_AGENT_SETTING.allowBypass;
   if (typeof allowBypass !== 'boolean') {
     throw new TypeError('allowBypass must be a boolean');
   }
   const claudeModel = normalizeExternalAgentModel(value.claudeModel, 'claudeModel');
   const codebuddyModel = normalizeExternalAgentModel(value.codebuddyModel, 'codebuddyModel');
-  return { enabled, cli, scope, allowBypass, claudeModel, codebuddyModel };
+  const codexModel = normalizeExternalAgentModel(value.codexModel, 'codexModel');
+  const geminiModel = normalizeExternalAgentModel(value.geminiModel, 'geminiModel');
+  const qwenModel = normalizeExternalAgentModel(value.qwenModel, 'qwenModel');
+  const opencodeModel = normalizeExternalAgentModel(value.opencodeModel, 'opencodeModel');
+  const localModel = normalizeExternalAgentModel(value.localModel, 'localModel');
+
+  const claudeBaseUrl = normalizeExternalAgentBaseUrlField(value.claudeBaseUrl, 'claudeBaseUrl', '');
+  const codexBaseUrl = normalizeExternalAgentBaseUrlField(value.codexBaseUrl, 'codexBaseUrl', '');
+  const qwenBaseUrl = normalizeExternalAgentBaseUrlField(value.qwenBaseUrl, 'qwenBaseUrl', '');
+  const localBaseUrl = normalizeExternalAgentBaseUrlField(
+    value.localBaseUrl,
+    'localBaseUrl',
+    DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl,
+  );
+
+  const localMaxConcurrency = Object.hasOwn(value, 'localMaxConcurrency') && value.localMaxConcurrency !== undefined
+    ? value.localMaxConcurrency
+    : DEFAULT_EXTERNAL_AGENT_SETTING.localMaxConcurrency;
+  if (typeof localMaxConcurrency !== 'number' || !Number.isInteger(localMaxConcurrency) ||
+      !EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES.includes(localMaxConcurrency)) {
+    throw new TypeError(`localMaxConcurrency must be one of: ${EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES.join(', ')}`);
+  }
+
+  const localContextTokens = Object.hasOwn(value, 'localContextTokens') && value.localContextTokens !== undefined
+    ? value.localContextTokens
+    : DEFAULT_EXTERNAL_AGENT_SETTING.localContextTokens;
+  if (typeof localContextTokens !== 'number' || !Number.isInteger(localContextTokens) ||
+      !EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES.includes(localContextTokens)) {
+    throw new TypeError(`localContextTokens must be one of: ${EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES.join(', ')}`);
+  }
+
+  const localStripThinking = Object.hasOwn(value, 'localStripThinking') && value.localStripThinking !== undefined
+    ? value.localStripThinking
+    : DEFAULT_EXTERNAL_AGENT_SETTING.localStripThinking;
+  if (typeof localStripThinking !== 'boolean') {
+    throw new TypeError('localStripThinking must be a boolean');
+  }
+
+  return {
+    enabled,
+    cli,
+    scope,
+    allowBypass,
+    claudeModel,
+    codebuddyModel,
+    codexModel,
+    geminiModel,
+    qwenModel,
+    opencodeModel,
+    localModel,
+    claudeBaseUrl,
+    codexBaseUrl,
+    qwenBaseUrl,
+    localBaseUrl,
+    localMaxConcurrency,
+    localContextTokens,
+    localStripThinking,
+  };
 }
 
 export function readExternalAgentSetting(harness = readBatonEnv('HARNESS') || HARNESS) {
@@ -1196,7 +1406,26 @@ export function writeExternalAgentSetting(value) {
 export function resolveExternalAgentConfig(env = process.env, harness = readBatonEnv('HARNESS', { env }) || HARNESS) {
   const base = readExternalAgentSetting(harness);
   const envOverrides = {};
-  let { enabled, cli, scope, allowBypass, claudeModel, codebuddyModel } = base;
+  let {
+    enabled,
+    cli,
+    scope,
+    allowBypass,
+    claudeModel,
+    codebuddyModel,
+    codexModel,
+    geminiModel,
+    qwenModel,
+    opencodeModel,
+    localModel,
+    claudeBaseUrl,
+    codexBaseUrl,
+    qwenBaseUrl,
+    localBaseUrl,
+    localMaxConcurrency,
+    localContextTokens,
+    localStripThinking,
+  } = base;
 
   const envEnabled = String(readBatonEnv('EXTERNAL_AGENT', { env }) || '').trim().toLowerCase();
   if (envEnabled === '1' || envEnabled === 'true' || envEnabled === 'on') {
@@ -1228,6 +1457,79 @@ export function resolveExternalAgentConfig(env = process.env, harness = readBato
     envOverrides.allowBypass = readBatonEnvMeta('EXTERNAL_ALLOW_BYPASS', { env }).name || 'BATON_EXTERNAL_ALLOW_BYPASS';
   }
 
+  const envLocalBaseUrlMeta = readBatonEnvMeta('LOCAL_BASE_URL', { env });
+  if (envLocalBaseUrlMeta.value) {
+    const checked = checkedBaseUrl(envLocalBaseUrlMeta.value, { allowEmpty: false });
+    if (checked.ok) {
+      localBaseUrl = checked.value;
+      envOverrides.localBaseUrl = envLocalBaseUrlMeta.name || 'BATON_LOCAL_BASE_URL';
+    }
+  }
+
+  const envLocalModelMeta = readBatonEnvMeta('LOCAL_MODEL', { env });
+  if (envLocalModelMeta.value) {
+    const trimmed = envLocalModelMeta.value.trim();
+    if (EXTERNAL_AGENT_MODEL_RE.test(trimmed)) {
+      localModel = trimmed;
+      envOverrides.localModel = envLocalModelMeta.name || 'BATON_LOCAL_MODEL';
+    }
+  }
+
+  const envLocalConcMeta = readBatonEnvMeta('LOCAL_MAX_CONCURRENCY', { env });
+  if (envLocalConcMeta.value && /^\d+$/.test(envLocalConcMeta.value.trim())) {
+    const parsed = Number.parseInt(envLocalConcMeta.value.trim(), 10);
+    if (EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES.includes(parsed)) {
+      localMaxConcurrency = parsed;
+      envOverrides.localMaxConcurrency = envLocalConcMeta.name || 'BATON_LOCAL_MAX_CONCURRENCY';
+    }
+  }
+
+  const envLocalCtxMeta = readBatonEnvMeta('LOCAL_CONTEXT_TOKENS', { env });
+  if (envLocalCtxMeta.value && /^\d+$/.test(envLocalCtxMeta.value.trim())) {
+    const parsed = Number.parseInt(envLocalCtxMeta.value.trim(), 10);
+    if (EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES.includes(parsed)) {
+      localContextTokens = parsed;
+      envOverrides.localContextTokens = envLocalCtxMeta.name || 'BATON_LOCAL_CONTEXT_TOKENS';
+    }
+  }
+
+  const envStripMeta = readBatonEnvMeta('LOCAL_STRIP_THINKING', { env });
+  const envStrip = String(envStripMeta.value || '').trim().toLowerCase();
+  if (envStrip === '1' || envStrip === 'true' || envStrip === 'on') {
+    localStripThinking = true;
+    envOverrides.localStripThinking = envStripMeta.name || 'BATON_LOCAL_STRIP_THINKING';
+  } else if (envStrip === '0' || envStrip === 'false' || envStrip === 'off') {
+    localStripThinking = false;
+    envOverrides.localStripThinking = envStripMeta.name || 'BATON_LOCAL_STRIP_THINKING';
+  }
+
+  const envClaudeUrlMeta = readBatonEnvMeta('CLAUDE_BASE_URL', { env });
+  if (envClaudeUrlMeta.value) {
+    const checked = checkedBaseUrl(envClaudeUrlMeta.value, { allowEmpty: false });
+    if (checked.ok) {
+      claudeBaseUrl = checked.value;
+      envOverrides.claudeBaseUrl = envClaudeUrlMeta.name || 'BATON_CLAUDE_BASE_URL';
+    }
+  }
+
+  const envCodexUrlMeta = readBatonEnvMeta('CODEX_BASE_URL', { env });
+  if (envCodexUrlMeta.value) {
+    const checked = checkedBaseUrl(envCodexUrlMeta.value, { allowEmpty: false });
+    if (checked.ok) {
+      codexBaseUrl = checked.value;
+      envOverrides.codexBaseUrl = envCodexUrlMeta.name || 'BATON_CODEX_BASE_URL';
+    }
+  }
+
+  const envQwenUrlMeta = readBatonEnvMeta('QWEN_BASE_URL', { env });
+  if (envQwenUrlMeta.value) {
+    const checked = checkedBaseUrl(envQwenUrlMeta.value, { allowEmpty: false });
+    if (checked.ok) {
+      qwenBaseUrl = checked.value;
+      envOverrides.qwenBaseUrl = envQwenUrlMeta.name || 'BATON_QWEN_BASE_URL';
+    }
+  }
+
   return {
     enabled,
     cli,
@@ -1235,6 +1537,18 @@ export function resolveExternalAgentConfig(env = process.env, harness = readBato
     allowBypass,
     claudeModel,
     codebuddyModel,
+    codexModel,
+    geminiModel,
+    qwenModel,
+    opencodeModel,
+    localModel,
+    claudeBaseUrl,
+    codexBaseUrl,
+    qwenBaseUrl,
+    localBaseUrl,
+    localMaxConcurrency,
+    localContextTokens,
+    localStripThinking,
     source: Object.keys(envOverrides).length > 0 ? 'env' : 'panel',
     envOverrides,
   };
@@ -1244,11 +1558,23 @@ export function buildExternalAgentSignature(config) {
   if (!config || typeof config !== 'object') return 'off';
   return [
     config.enabled ? '1' : '0',
-    config.cli || 'claude',
-    config.scope || 'all',
+    config.cli || DEFAULT_EXTERNAL_AGENT_SETTING.cli,
+    config.scope || DEFAULT_EXTERNAL_AGENT_SETTING.scope,
     config.allowBypass ? '1' : '0',
     config.claudeModel || '',
     config.codebuddyModel || '',
+    config.codexModel || '',
+    config.geminiModel || '',
+    config.qwenModel || '',
+    config.opencodeModel || '',
+    config.localModel || '',
+    config.claudeBaseUrl || '',
+    config.codexBaseUrl || '',
+    config.qwenBaseUrl || '',
+    config.localBaseUrl ?? DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl,
+    String(config.localMaxConcurrency ?? DEFAULT_EXTERNAL_AGENT_SETTING.localMaxConcurrency),
+    String(config.localContextTokens ?? DEFAULT_EXTERNAL_AGENT_SETTING.localContextTokens),
+    (config.localStripThinking ?? DEFAULT_EXTERNAL_AGENT_SETTING.localStripThinking) ? '1' : '0',
   ].join('|');
 }
 
@@ -1258,6 +1584,36 @@ export function externalAgentAppliesToRole(config, role) {
   return config.scope === 'all' || config.scope === role;
 }
 
+export function getExternalAgentPromptMode(cli) {
+  const norm = String(cli || '').trim().toLowerCase();
+  if (norm === 'local') return 'local';
+  if (norm === 'opencode') return 'arg';
+  return 'stdin';
+}
+
+export function buildExternalAgentEnv(config, cli, baseEnv = process.env) {
+  const env = { ...(baseEnv && typeof baseEnv === 'object' ? baseEnv : {}) };
+  const target = String(cli || config?.cli || '').trim().toLowerCase();
+  if (target === 'claude') {
+    const baseUrl = getExternalAgentBaseUrl(config, 'claude');
+    if (baseUrl) {
+      env.ANTHROPIC_BASE_URL = baseUrl;
+      if (isLoopbackUrl(baseUrl) && !env.ANTHROPIC_API_KEY) {
+        env.ANTHROPIC_API_KEY = 'local';
+      }
+    }
+  } else if (target === 'codex' || target === 'qwen') {
+    const baseUrl = getExternalAgentBaseUrl(config, target);
+    if (baseUrl) {
+      env.OPENAI_BASE_URL = /\/v1$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1`;
+      if (isLoopbackUrl(baseUrl) && !env.OPENAI_API_KEY) {
+        env.OPENAI_API_KEY = 'local';
+      }
+    }
+  }
+  return env;
+}
+
 export function buildExternalAgentArgs({ cli, role, allowBypass = false, model = '', maxTurns = 0 }) {
   if (!EXTERNAL_AGENT_CLI_CHOICES.includes(cli)) {
     throw new TypeError(`Unsupported external agent CLI: ${cli}`);
@@ -1265,6 +1621,48 @@ export function buildExternalAgentArgs({ cli, role, allowBypass = false, model =
   if (role !== 'research' && role !== 'self') {
     throw new TypeError(`Unsupported role: ${role}`);
   }
+  const cleanModel = normalizeExternalAgentModel(model, 'model');
+  if (cli === 'local') {
+    return [];
+  }
+  if (cli === 'codex') {
+    const sandbox = role === 'research'
+      ? 'read-only'
+      : (allowBypass ? 'danger-full-access' : 'workspace-write');
+    const args = ['exec', '-', '--sandbox', sandbox, '--ask-for-approval', 'never'];
+    if (cleanModel) args.push('--model', cleanModel);
+    return args;
+  }
+  if (cli === 'gemini') {
+    const approvalMode = role === 'research' ? 'plan' : (allowBypass ? 'yolo' : 'auto_edit');
+    const args = [
+      '-p',
+      'Follow the complete task instructions provided on stdin.',
+      '--approval-mode',
+      approvalMode,
+    ];
+    if (cleanModel) args.push('--model', cleanModel);
+    return args;
+  }
+  if (cli === 'qwen') {
+    const approvalMode = role === 'research' ? 'plan' : (allowBypass ? 'yolo' : 'auto-edit');
+    const args = [
+      '-p',
+      'Follow the complete task instructions provided on stdin.',
+      '--approval-mode',
+      approvalMode,
+    ];
+    if (cleanModel) args.push('--model', cleanModel);
+    return args;
+  }
+  if (cli === 'opencode') {
+    const args = ['run', '--agent', role === 'research' ? 'plan' : 'build'];
+    if (role === 'self' && allowBypass) args.push('--auto');
+    if (cleanModel) args.push('--model', cleanModel);
+    return args;
+  }
+
+  // claude & codebuddy: preserve exact original CLI flags and assertions
   const args = ['-p', '--output-format', 'text'];
   if (role === 'research') {
     if (allowBypass && cli === 'codebuddy') {
@@ -1281,7 +1679,6 @@ export function buildExternalAgentArgs({ cli, role, allowBypass = false, model =
   } else {
     args.push('--permission-mode', 'acceptEdits');
   }
-  const cleanModel = normalizeExternalAgentModel(model, 'model');
   if (cleanModel) {
     args.push('--model', cleanModel);
   }
@@ -1316,56 +1713,269 @@ function locateExecutable(name, timeoutMs = 1500) {
   }
 }
 
-export function probeExternalAgents({ force = false, timeoutMs = 2500 } = {}) {
+function extractLocalModelContextLength(item) {
+  if (!item || typeof item !== 'object') return 0;
+  const candidates = [
+    item.context_length,
+    item.max_model_len,
+    item.limit?.context,
+    item.meta?.n_ctx,
+  ];
+  for (const c of candidates) {
+    const n = Number(c);
+    if (Number.isFinite(n) && n > 0) return Math.floor(n);
+  }
+  return 0;
+}
+
+const LOCAL_PROBE_INLINE_SCRIPT = `
+const http = require('node:http');
+const https = require('node:https');
+const urlStr = process.env.BATON_PROBE_URL || '';
+const apiKey = process.env.BATON_PROBE_KEY || '';
+const timeoutMs = Number(process.env.BATON_PROBE_MS) || 1500;
+let done = false;
+function finish(obj) {
+  if (done) return;
+  done = true;
+  process.stdout.write(JSON.stringify(obj));
+}
+try {
+  const u = new URL(urlStr);
+  const mod = u.protocol === 'https:' ? https : http;
+  const headers = { Accept: 'application/json' };
+  if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
+  const req = mod.request(u, { method: 'GET', headers, timeout: timeoutMs }, (res) => {
+    let body = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      if (body.length < 512 * 1024) body += chunk;
+    });
+    res.on('end', () => {
+      if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+        try {
+          finish({ ok: true, status: res.statusCode, body: JSON.parse(body) });
+        } catch {
+          finish({ ok: false, error: 'invalid_json' });
+        }
+      } else {
+        finish({ ok: false, error: 'http_' + (res.statusCode || 0) });
+      }
+    });
+  });
+  req.on('timeout', () => {
+    req.destroy();
+    finish({ ok: false, error: 'timeout' });
+  });
+  req.on('error', (err) => {
+    finish({ ok: false, error: (err && err.code) ? String(err.code) : String(err && err.message || 'network_error') });
+  });
+  req.end();
+} catch (err) {
+  finish({ ok: false, error: String(err && err.message || 'probe_error') });
+}
+`;
+
+export function probeLocalEndpointSync(baseUrl, { timeoutMs = 1500, apiKey = '' } = {}) {
+  const checked = checkedBaseUrl(baseUrl, { allowEmpty: false });
+  if (!checked.ok) {
+    return {
+      available: false,
+      baseUrl: '',
+      detectedModel: '',
+      models: [],
+      contextLength: 0,
+      version: '',
+      path: '',
+      error: checked.error || 'invalid_url',
+    };
+  }
+  const normalized = checked.value;
+  const safeTimeout = Math.max(200, Math.min(10000, Number(timeoutMs) || 1500));
+  const fail = (error) => ({
+    available: false,
+    baseUrl: normalized,
+    detectedModel: '',
+    models: [],
+    contextLength: 0,
+    version: '',
+    path: normalized,
+    error: String(error || 'probe_failed'),
+  });
+
+  try {
+    const res = spawnSync(process.execPath, ['-e', LOCAL_PROBE_INLINE_SCRIPT], {
+      env: {
+        ...process.env,
+        BATON_PROBE_URL: `${normalized}/v1/models`,
+        BATON_PROBE_KEY: typeof apiKey === 'string' ? apiKey : '',
+        BATON_PROBE_MS: String(safeTimeout),
+      },
+      encoding: 'utf8',
+      timeout: safeTimeout + 500,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      maxBuffer: 512 * 1024,
+    });
+    if (res.error) {
+      return fail(res.error.code === 'ETIMEDOUT' ? 'timeout' : (res.error.code || res.error.message || 'spawn_error'));
+    }
+    const rawOut = String(res.stdout || '').trim();
+    if (!rawOut) {
+      return fail(res.status ? `exit_${res.status}` : 'empty_response');
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawOut);
+    } catch {
+      return fail('invalid_probe_output');
+    }
+    if (!parsed || !parsed.ok) {
+      return fail(parsed?.error || 'probe_failed');
+    }
+    const payload = parsed.body;
+    const list = Array.isArray(payload?.data)
+      ? payload.data
+      : (Array.isArray(payload?.models) ? payload.models : []);
+    const items = list.filter((item) => item && typeof item === 'object');
+    const ids = [];
+    for (const item of items) {
+      const id = typeof item.id === 'string' && item.id.trim()
+        ? item.id.trim()
+        : (typeof item.name === 'string' && item.name.trim() ? item.name.trim() : '');
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    const loadedItem = items.find((item) => item?.status?.value === 'loaded' && typeof item.id === 'string' && item.id.trim());
+    const primaryItem = loadedItem
+      || items.find((item) => typeof item.id === 'string' && item.id.trim())
+      || items[0]
+      || null;
+    const detectedModel = (primaryItem && typeof primaryItem.id === 'string' && primaryItem.id.trim())
+      ? primaryItem.id.trim()
+      : (ids[0] || '');
+    let contextLength = extractLocalModelContextLength(primaryItem);
+    if (!contextLength) {
+      for (const item of items) {
+        const ctx = extractLocalModelContextLength(item);
+        if (ctx > 0) {
+          contextLength = ctx;
+          break;
+        }
+      }
+    }
+    return {
+      available: true,
+      baseUrl: normalized,
+      detectedModel,
+      models: ids.slice(0, 20),
+      contextLength,
+      version: detectedModel || 'ready',
+      path: normalized,
+      error: '',
+    };
+  } catch (err) {
+    return fail(err && err.code ? err.code : (err && err.message || 'probe_error'));
+  }
+}
+
+export function probeExternalAgents({ force = false, timeoutMs = 2000, localBaseUrl, localApiKey } = {}) {
   const cacheFile = externalAgentsCacheFile();
+  const rawLocalUrl = localBaseUrl !== undefined
+    ? localBaseUrl
+    : resolveExternalAgentConfig().localBaseUrl;
+  const checkedLocal = checkedBaseUrl(rawLocalUrl, { allowEmpty: false });
+  const targetLocalUrl = checkedLocal.ok ? checkedLocal.value : String(rawLocalUrl || '').trim();
+  const effectiveLocalApiKey = typeof localApiKey === 'string'
+    ? localApiKey
+    : getExternalAgentApiKey(process.env, 'local');
+
+  let cached = null;
   if (!force) {
     try {
-      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-      if (cached && typeof cached === 'object' && typeof cached.checkedAt === 'number' &&
-          Date.now() - cached.checkedAt < EXTERNAL_AGENT_CACHE_TTL_MS && cached.agents) {
-        return cached;
+      const parsed = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (parsed && typeof parsed === 'object' && parsed.agents && typeof parsed.agents === 'object') {
+        cached = parsed;
       }
     } catch {
       /* cache miss */
     }
   }
+
+  const now = Date.now();
+  const binaryFresh = !force
+    && Boolean(cached)
+    && typeof cached.checkedAt === 'number'
+    && (now - cached.checkedAt < EXTERNAL_AGENT_CACHE_TTL_MS)
+    && EXTERNAL_AGENT_BINARY_CLIS.every((cli) => Object.hasOwn(cached.agents, cli));
+
+  const prevLocalCheckedAt = typeof cached?.localCheckedAt === 'number' ? cached.localCheckedAt : 0;
+  const prevLocal = cached?.agents?.local;
+  const localFresh = !force
+    && Boolean(prevLocal && typeof prevLocal === 'object')
+    && prevLocalCheckedAt > 0
+    && (now - prevLocalCheckedAt < EXTERNAL_AGENT_LOCAL_CACHE_TTL_MS)
+    && prevLocal.baseUrl === targetLocalUrl;
+
+  if (binaryFresh && localFresh) {
+    return cached;
+  }
+
   const agents = {};
-  for (const cli of EXTERNAL_AGENT_CLI_CHOICES) {
-    const binPath = locateExecutable(cli, Math.min(1500, timeoutMs));
-    try {
-      const options = {
-        timeout: timeoutMs,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-        maxBuffer: 64 * 1024,
-      };
-      let raw;
+  const checkedAt = binaryFresh ? cached.checkedAt : now;
+  if (binaryFresh) {
+    for (const cli of EXTERNAL_AGENT_BINARY_CLIS) {
+      agents[cli] = cached.agents[cli];
+    }
+  } else {
+    for (const cli of EXTERNAL_AGENT_BINARY_CLIS) {
+      const binPath = locateExecutable(cli, Math.min(1500, timeoutMs));
       try {
-        raw = process.platform === 'win32'
-          ? execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `${cli}.cmd --version`], options)
-          : execFileSync(cli, ['--version'], options);
+        const options = {
+          timeout: timeoutMs,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          maxBuffer: 64 * 1024,
+        };
+        let raw;
+        try {
+          raw = process.platform === 'win32'
+            ? execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `${cli}.cmd --version`], options)
+            : execFileSync(cli, ['--version'], options);
+        } catch (err) {
+          if (process.platform !== 'win32' || err.code === 'ETIMEDOUT') throw err;
+          raw = execFileSync(cli, ['--version'], options);
+        }
+        const version = String(raw || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+        agents[cli] = {
+          available: true,
+          version: version.slice(0, 80),
+          path: binPath,
+          error: null,
+        };
       } catch (err) {
-        if (process.platform !== 'win32' || err.code === 'ETIMEDOUT') throw err;
-        raw = execFileSync(cli, ['--version'], options);
+        agents[cli] = {
+          available: false,
+          version: '',
+          path: binPath,
+          error: err && err.code === 'ETIMEDOUT' ? 'timeout' : 'not_found',
+        };
       }
-      const version = String(raw || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
-      agents[cli] = {
-        available: true,
-        version: version.slice(0, 80),
-        path: binPath,
-        error: null,
-      };
-    } catch (err) {
-      agents[cli] = {
-        available: false,
-        version: '',
-        path: binPath,
-        error: err && err.code === 'ETIMEDOUT' ? 'timeout' : 'not_found',
-      };
     }
   }
-  const result = { checkedAt: Date.now(), agents };
+
+  let localCheckedAt = prevLocalCheckedAt;
+  if (localFresh) {
+    agents.local = prevLocal;
+  } else {
+    agents.local = probeLocalEndpointSync(targetLocalUrl, {
+      timeoutMs: Math.min(timeoutMs, 1500),
+      apiKey: effectiveLocalApiKey,
+    });
+    localCheckedAt = now;
+  }
+
+  const result = { checkedAt, localCheckedAt, agents };
   try {
     ensureStateDir();
     fs.writeFileSync(cacheFile, JSON.stringify(result, null, 2), 'utf8');
@@ -1870,11 +2480,34 @@ const HARNESS_NORMALIZERS = {
 
 /* ------------------------------------------------------------------ input */
 
+function readStdinSync(timeoutMs = 2000) {
+  const chunks = [];
+  const buf = Buffer.allocUnsafe(65536);
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    try {
+      const n = fs.readSync(0, buf, 0, buf.length, null);
+      if (n === 0) break;
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    } catch (err) {
+      if (err && (err.code === 'EAGAIN' || err.code === 'EWOULDBLOCK')) {
+        if (Date.now() >= deadline) break;
+        Atomics.wait(sleepBuf, 0, 0, 5);
+        continue;
+      }
+      if (err && err.code === 'EOF') break;
+      throw err;
+    }
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 export function readPayload() {
   HARNESS = 'antigravity';
   try {
     if (process.stdin.isTTY) return {};
-    const raw = fs.readFileSync(0, 'utf8');
+    const raw = readStdinSync();
     if (!raw || !raw.trim()) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
@@ -2112,7 +2745,8 @@ export const PROTECTED_STATE_RE = new RegExp(
 );
 
 export function isProtectedStateFile(filePath) {
-  const base = basenameOf(filePath);
+  const normalized = String(filePath || '').replace(/\\/g, '/');
+  const base = path.basename(normalized).toLowerCase();
   return PROTECTED_STATE_FILES.includes(base);
 }
 
