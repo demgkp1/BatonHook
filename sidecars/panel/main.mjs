@@ -16,7 +16,11 @@ import {
   DEFAULT_EXTERNAL_AGENT_SETTING,
   DEFAULT_FANOUT_SAFETY_CAP,
   EXPERIMENTAL_MODEL_PRESETS,
+  EXTERNAL_AGENT_BASE_URL_CLIS,
   EXTERNAL_AGENT_CLI_CHOICES,
+  EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES,
+  EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES,
+  EXTERNAL_AGENT_LOCAL_PRESETS,
   EXTERNAL_AGENT_MODEL_RE,
   EXTERNAL_AGENT_SCOPE_CHOICES,
   FANOUT_PANEL_CHOICES,
@@ -27,10 +31,13 @@ import {
   TIER_ORDER,
   UPDATE_CHECK_FILE,
   armBypassTurn,
+  checkedBaseUrl,
+  checkedExternalAgentSetting,
   cleanStaleLocks,
   clearBypassTurn,
   clearRouteFallbackStatus,
   currentMode,
+  getExternalAgentApiKey,
   inspectLocks,
   isValidSubagentModelValue,
   normalizeSubagentModelValue,
@@ -87,46 +94,85 @@ const DEFAULT_LOCK_HEALTH = Object.freeze({
   buildLockActive: false,
   activeBatchClaimsSessions: 0,
 });
-const EXTERNAL_AGENT_KEYS = Object.freeze([
-  'enabled',
-  'cli',
-  'scope',
-  'allowBypass',
+const EXTERNAL_AGENT_KEYS = Object.freeze(Object.keys(DEFAULT_EXTERNAL_AGENT_SETTING));
+const EXTERNAL_AGENT_KEY_SET = new Set(EXTERNAL_AGENT_KEYS);
+const EXTERNAL_AGENT_MODEL_FIELDS = Object.freeze([
   'claudeModel',
   'codebuddyModel',
+  'codexModel',
+  'geminiModel',
+  'qwenModel',
+  'opencodeModel',
+  'localModel',
 ]);
-const EXTERNAL_AGENT_KEY_SET = new Set(EXTERNAL_AGENT_KEYS);
+const EXTERNAL_AGENT_BASE_URL_FIELDS = Object.freeze([
+  'claudeBaseUrl',
+  'codexBaseUrl',
+  'qwenBaseUrl',
+  'localBaseUrl',
+]);
 function pickExternalAgent(raw) {
-  const src = raw && typeof raw === 'object' ? raw : DEFAULT_EXTERNAL_AGENT_SETTING;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_EXTERNAL_AGENT_SETTING };
+  }
+  const candidate = {};
+  for (const key of EXTERNAL_AGENT_KEYS) {
+    if (Object.hasOwn(raw, key) && raw[key] !== undefined) {
+      candidate[key] = raw[key];
+    }
+  }
+  try {
+    return checkedExternalAgentSetting(candidate);
+  } catch {
+    return {
+      ...DEFAULT_EXTERNAL_AGENT_SETTING,
+      enabled: Boolean(raw.enabled),
+      cli: typeof raw.cli === 'string' && EXTERNAL_AGENT_CLI_CHOICES.includes(raw.cli.trim().toLowerCase())
+        ? raw.cli.trim().toLowerCase()
+        : DEFAULT_EXTERNAL_AGENT_SETTING.cli,
+      scope: typeof raw.scope === 'string' && EXTERNAL_AGENT_SCOPE_CHOICES.includes(raw.scope.trim().toLowerCase())
+        ? raw.scope.trim().toLowerCase()
+        : DEFAULT_EXTERNAL_AGENT_SETTING.scope,
+      allowBypass: Boolean(raw.allowBypass),
+    };
+  }
+}
+function buildFallbackAgents(errorCode, localBaseUrl = DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl) {
+  const agents = {};
+  for (const cli of EXTERNAL_AGENT_CLI_CHOICES) {
+    if (cli === 'local') {
+      const targetUrl = typeof localBaseUrl === 'string' && localBaseUrl.trim()
+        ? localBaseUrl.trim()
+        : DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl;
+      agents.local = {
+        available: false,
+        baseUrl: targetUrl,
+        detectedModel: '',
+        models: [],
+        contextLength: 0,
+        version: '',
+        path: targetUrl,
+        error: errorCode,
+      };
+    } else {
+      agents[cli] = { available: false, version: null, path: null, error: errorCode };
+    }
+  }
+  return agents;
+}
+function previewExternalAgentAvailability(localBaseUrl = DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl) {
+  const now = Date.now();
   return {
-    enabled: Boolean(src.enabled),
-    cli: typeof src.cli === 'string' && EXTERNAL_AGENT_CLI_CHOICES.includes(src.cli.trim().toLowerCase())
-      ? src.cli.trim().toLowerCase()
-      : DEFAULT_EXTERNAL_AGENT_SETTING.cli,
-    scope: typeof src.scope === 'string' && EXTERNAL_AGENT_SCOPE_CHOICES.includes(src.scope.trim().toLowerCase())
-      ? src.scope.trim().toLowerCase()
-      : DEFAULT_EXTERNAL_AGENT_SETTING.scope,
-    allowBypass: Boolean(src.allowBypass),
-    claudeModel: typeof src.claudeModel === 'string' ? src.claudeModel.trim() : '',
-    codebuddyModel: typeof src.codebuddyModel === 'string' ? src.codebuddyModel.trim() : '',
+    checkedAt: now,
+    localCheckedAt: now,
+    agents: buildFallbackAgents('preview', localBaseUrl),
   };
 }
-function previewExternalAgentAvailability() {
-  return {
-    checkedAt: Date.now(),
-    agents: {
-      claude: { available: false, version: null, path: null, error: 'preview' },
-      codebuddy: { available: false, version: null, path: null, error: 'preview' },
-    },
-  };
-}
-function emptyExternalAgentAvailability() {
+function emptyExternalAgentAvailability(localBaseUrl = DEFAULT_EXTERNAL_AGENT_SETTING.localBaseUrl) {
   return {
     checkedAt: 0,
-    agents: {
-      claude: { available: false, version: null, path: null, error: 'unavailable' },
-      codebuddy: { available: false, version: null, path: null, error: 'unavailable' },
-    },
+    localCheckedAt: 0,
+    agents: buildFallbackAgents('unavailable', localBaseUrl),
   };
 }
 function validateExternalAgentPatch(value) {
@@ -137,40 +183,35 @@ function validateExternalAgentPatch(value) {
   if (proto !== Object.prototype && proto !== null) {
     reject(400, 'INVALID_EXTERNAL_AGENT', '外部 Agent 配置必须为普通对象。');
   }
-  const keys = Object.keys(value);
-  if (!keys.every(k => EXTERNAL_AGENT_KEY_SET.has(k))) {
+  const keys = Reflect.ownKeys(value);
+  if (!keys.every(k => typeof k === 'string' && EXTERNAL_AGENT_KEY_SET.has(k))) {
     reject(400, 'INVALID_EXTERNAL_AGENT', '外部 Agent 配置包含不支持的字段。');
   }
+  if (Object.hasOwn(value, 'cli') && typeof value.cli !== 'string') {
+    reject(400, 'INVALID_EXTERNAL_AGENT', 'cli 必须为字符串。');
+  }
+  if (Object.hasOwn(value, 'scope') && typeof value.scope !== 'string') {
+    reject(400, 'INVALID_EXTERNAL_AGENT', 'scope 必须为字符串。');
+  }
+  for (const field of EXTERNAL_AGENT_MODEL_FIELDS) {
+    if (Object.hasOwn(value, field) && typeof value[field] !== 'string') {
+      reject(400, 'INVALID_EXTERNAL_AGENT', `${field} 必须为字符串。`);
+    }
+  }
+  for (const field of EXTERNAL_AGENT_BASE_URL_FIELDS) {
+    if (Object.hasOwn(value, field) && typeof value[field] !== 'string') {
+      reject(400, 'INVALID_EXTERNAL_AGENT', `${field} 必须为字符串。`);
+    }
+  }
+  let normalized;
+  try {
+    normalized = checkedExternalAgentSetting(value);
+  } catch (err) {
+    reject(400, 'INVALID_EXTERNAL_AGENT', err?.message || '外部 Agent 配置无效。');
+  }
   const patch = {};
-  if (Object.hasOwn(value, 'enabled')) {
-    if (typeof value.enabled !== 'boolean') reject(400, 'INVALID_EXTERNAL_AGENT', 'enabled 必须为布尔值。');
-    patch.enabled = value.enabled;
-  }
-  if (Object.hasOwn(value, 'cli')) {
-    if (typeof value.cli !== 'string' || !EXTERNAL_AGENT_CLI_CHOICES.includes(value.cli.trim().toLowerCase())) {
-      reject(400, 'INVALID_EXTERNAL_AGENT', 'cli 枚举值无效。');
-    }
-    patch.cli = value.cli.trim().toLowerCase();
-  }
-  if (Object.hasOwn(value, 'scope')) {
-    if (typeof value.scope !== 'string' || !EXTERNAL_AGENT_SCOPE_CHOICES.includes(value.scope.trim().toLowerCase())) {
-      reject(400, 'INVALID_EXTERNAL_AGENT', 'scope 枚举值无效。');
-    }
-    patch.scope = value.scope.trim().toLowerCase();
-  }
-  if (Object.hasOwn(value, 'allowBypass')) {
-    if (typeof value.allowBypass !== 'boolean') reject(400, 'INVALID_EXTERNAL_AGENT', 'allowBypass 必须为布尔值。');
-    patch.allowBypass = value.allowBypass;
-  }
-  for (const field of ['claudeModel', 'codebuddyModel']) {
-    if (Object.hasOwn(value, field)) {
-      if (typeof value[field] !== 'string') reject(400, 'INVALID_EXTERNAL_AGENT', `${field} 必须为字符串。`);
-      const trimmed = value[field].trim();
-      if (trimmed !== '' && !EXTERNAL_AGENT_MODEL_RE.test(trimmed)) {
-        reject(400, 'INVALID_EXTERNAL_AGENT', `${field} 模型 ID 格式无效。`);
-      }
-      patch[field] = trimmed;
-    }
+  for (const key of keys) {
+    patch[key] = normalized[key];
   }
   return patch;
 }
@@ -236,10 +277,30 @@ const installed = {
   updateFromPanel,
 };
 
-// The installed SDK's preload takes ?token= from the iframe URL and sends
-// X-Sidecar-Token. Implement only the fetch surface (no agentapi, metadata or
+// The installed SDK's preload takes ?token= from the iframe URL, sends
+// X-Sidecar-Token, and syncs host theme-change CSS variables onto :root.
+// Implement only the fetch + theme surface (no agentapi, metadata or
 // conversation endpoints). Never embed a server-side token in a public asset.
 const HOST_PRELOAD = `(() => {
+  if (typeof window.addEventListener === 'function' && typeof document !== 'undefined' && !window.__batonThemeBound) {
+    window.__batonThemeBound = true;
+    const VAR_KEY_RE = /^--[a-zA-Z0-9_-]+$/;
+    const UNSAFE_VAL_RE = /[{};<>]/;
+    window.addEventListener('message', (event) => {
+      if (event.data?.type !== 'theme-change') return;
+      if (event.source && event.source !== window.parent && event.source !== window) return;
+      const vars = event.data?.payload?.cssVariables;
+      if (!vars || typeof vars !== 'object') return;
+      const style = document.documentElement?.style;
+      if (!style) return;
+      for (const [key, value] of Object.entries(vars)) {
+        if (!VAR_KEY_RE.test(key) || typeof value !== 'string') continue;
+        const trimmed = value.trim();
+        if (!trimmed || trimmed.length > 512 || UNSAFE_VAL_RE.test(trimmed)) continue;
+        style.setProperty(key, trimmed);
+      }
+    });
+  }
   if (typeof window.sidecar?.fetch === 'function') return;
   const token = new URLSearchParams(window.location.search).get('token');
   const bridge = window.sidecar || (window.sidecar = {});
@@ -591,9 +652,16 @@ function panelHandler({ preview, uiToken, actions }) {
         const externalAgent = preview
           ? { ...previewExternalAgent }
           : pickExternalAgent(safeSync(() => resolvedActions.resolveExternalAgentConfig(), DEFAULT_EXTERNAL_AGENT_SETTING));
+        const localApiKey = preview ? '' : getExternalAgentApiKey(process.env, 'local');
         const externalAgentAvailability = preview
-          ? previewExternalAgentAvailability()
-          : await Promise.resolve().then(() => resolvedActions.probeExternalAgents({ force: false })).catch(() => emptyExternalAgentAvailability());
+          ? previewExternalAgentAvailability(externalAgent.localBaseUrl)
+          : await Promise.resolve()
+            .then(() => resolvedActions.probeExternalAgents({
+              force: false,
+              localBaseUrl: externalAgent.localBaseUrl,
+              localApiKey,
+            }))
+            .catch(() => emptyExternalAgentAvailability(externalAgent.localBaseUrl));
         json(res, 200, {
           version: install.version || PLUGIN_VERSION,
           settings,
@@ -617,6 +685,10 @@ function panelHandler({ preview, uiToken, actions }) {
             cli: [...EXTERNAL_AGENT_CLI_CHOICES],
             scope: [...EXTERNAL_AGENT_SCOPE_CHOICES],
           },
+          externalAgentLocalPresets: { ...EXTERNAL_AGENT_LOCAL_PRESETS },
+          externalAgentLocalConcurrencyChoices: [...EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES],
+          externalAgentLocalContextChoices: [...EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES],
+          externalAgentBaseUrlClis: [...EXTERNAL_AGENT_BASE_URL_CLIS],
           externalAgentAvailability,
           routeFallback,
           bypassTurn,
@@ -658,6 +730,7 @@ function panelHandler({ preview, uiToken, actions }) {
         let subagentRouting;
         let savedOrchestratorMode;
         let externalAgentOverride;
+        let localBaseUrlChanged = false;
         if (preview) {
           if (hasSubagentRouting) {
             memorySubagentRouting = {
@@ -670,7 +743,11 @@ function panelHandler({ preview, uiToken, actions }) {
           if (hasTaskTier) previewTaskTier = data.taskTier;
           if (hasOrchMode) previewOrchestratorMode = data.orchestratorMode;
           if (hasMaxFanout) previewMaxFanout = normalizedMaxFanout;
-          if (hasExternalAgent) previewExternalAgent = { ...previewExternalAgent, ...externalAgentPatch };
+          if (hasExternalAgent) {
+            const prevLocalUrl = previewExternalAgent.localBaseUrl;
+            previewExternalAgent = checkedExternalAgentSetting({ ...previewExternalAgent, ...externalAgentPatch });
+            localBaseUrlChanged = previewExternalAgent.localBaseUrl !== prevLocalUrl;
+          }
           subagentRouting = { ...memorySubagentRouting };
           const alignedModel = hasSubagentRouting
             ? ((subagentRouting.workerModel === 'auto' || INVOCABLE_SUBAGENT_MODELS.has(subagentRouting.workerModel))
@@ -717,7 +794,8 @@ function panelHandler({ preview, uiToken, actions }) {
             const currentExternal = pickExternalAgent(
               safeSync(() => resolvedActions.readExternalAgentSetting(), DEFAULT_EXTERNAL_AGENT_SETTING)
             );
-            const mergedExternal = { ...currentExternal, ...externalAgentPatch };
+            const mergedExternal = checkedExternalAgentSetting({ ...currentExternal, ...externalAgentPatch });
+            localBaseUrlChanged = mergedExternal.localBaseUrl !== currentExternal.localBaseUrl;
             const writtenExternal = await resolvedActions.writeExternalAgentSetting(mergedExternal);
             externalAgentOverride = writtenExternal ?? mergedExternal;
           }
@@ -748,9 +826,16 @@ function panelHandler({ preview, uiToken, actions }) {
               ? externalAgentOverride
               : safeSync(() => resolvedActions.resolveExternalAgentConfig(), DEFAULT_EXTERNAL_AGENT_SETTING)
           );
+        const localApiKey = preview ? '' : getExternalAgentApiKey(process.env, 'local');
         const externalAgentAvailability = preview
-          ? previewExternalAgentAvailability()
-          : await Promise.resolve().then(() => resolvedActions.probeExternalAgents({ force: false })).catch(() => emptyExternalAgentAvailability());
+          ? previewExternalAgentAvailability(externalAgent.localBaseUrl)
+          : await Promise.resolve()
+            .then(() => resolvedActions.probeExternalAgents({
+              force: localBaseUrlChanged,
+              localBaseUrl: externalAgent.localBaseUrl,
+              localApiKey,
+            }))
+            .catch(() => emptyExternalAgentAvailability(externalAgent.localBaseUrl));
         const responseBody = {
           ok: true,
           settings,
@@ -826,10 +911,35 @@ function panelHandler({ preview, uiToken, actions }) {
         return;
       }
       if (path === '/api/refresh-external-agents') {
-        exactKeys(data, ['csrfToken']);
+        const keys = Object.keys(data);
+        if (!Object.hasOwn(data, 'csrfToken') || !keys.every(k => k === 'csrfToken' || k === 'localBaseUrl')) {
+          reject(400, 'INVALID_PAYLOAD', '请求字段无效。');
+        }
+        let targetLocalBaseUrl;
+        if (Object.hasOwn(data, 'localBaseUrl') && data.localBaseUrl !== undefined && data.localBaseUrl !== '') {
+          if (typeof data.localBaseUrl !== 'string') {
+            reject(400, 'INVALID_EXTERNAL_AGENT', 'localBaseUrl 必须为字符串。');
+          }
+          const checked = checkedBaseUrl(data.localBaseUrl, { allowEmpty: false });
+          if (!checked.ok) {
+            reject(400, 'INVALID_EXTERNAL_AGENT', `localBaseUrl: ${checked.error}`);
+          }
+          targetLocalBaseUrl = checked.value;
+        } else {
+          targetLocalBaseUrl = preview
+            ? previewExternalAgent.localBaseUrl
+            : pickExternalAgent(
+              safeSync(() => resolvedActions.resolveExternalAgentConfig(), DEFAULT_EXTERNAL_AGENT_SETTING)
+            ).localBaseUrl;
+        }
+        const localApiKey = preview ? '' : getExternalAgentApiKey(process.env, 'local');
         const externalAgentAvailability = preview
-          ? previewExternalAgentAvailability()
-          : await resolvedActions.probeExternalAgents({ force: true });
+          ? previewExternalAgentAvailability(targetLocalBaseUrl)
+          : await resolvedActions.probeExternalAgents({
+            force: true,
+            localBaseUrl: targetLocalBaseUrl,
+            localApiKey,
+          });
         json(res, 200, { ok: true, externalAgentAvailability });
         return;
       }

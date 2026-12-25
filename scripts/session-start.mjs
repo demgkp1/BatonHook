@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { BRAND_NAME } from './env.mjs';
-import { PLUGIN_DIR, PLUGIN_VERSION, buildExternalAgentSignature, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getHarness, isSubAgent, lastUserInput, logDecision, output, probeExternalAgents, pruneStaleSessions, readPayload, readUpdateNotice, resolveExternalAgentConfig, resolveFanoutCap, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
+import { PLUGIN_DIR, PLUGIN_VERSION, buildExternalAgentSignature, countChangedFiles, currentMode, detectModelCapabilities, detectNativeOrchestrator, getExternalAgentApiKey, getExternalAgentBaseUrl, getExternalAgentModel, getHarness, isSubAgent, lastUserInput, logDecision, output, probeExternalAgents, pruneStaleSessions, readPayload, readUpdateNotice, resolveExternalAgentConfig, resolveFanoutCap, resolveTaskTier, setContext, targetWorkerModel, tierLimits, updateRuntimeStatus, updateSession } from './lib.mjs';
 
 const RULES = `[${BRAND_NAME} Active]`;
 const DOCTOR = fs.existsSync(path.join(PLUGIN_DIR, 'scripts', 'doctor.mjs'))
@@ -62,10 +62,15 @@ if (mode === 'off') {
   const fanoutInfo = resolveFanoutCap();
   const externalAgent = resolveExternalAgentConfig();
   const externalAgentSig = buildExternalAgentSignature(externalAgent);
+  const localBaseUrl = getExternalAgentBaseUrl(externalAgent, 'local') || externalAgent.localBaseUrl;
   let externalProbe = null;
   if (externalAgent.enabled) {
     try {
-      externalProbe = probeExternalAgents({ force: false });
+      externalProbe = probeExternalAgents({
+        force: false,
+        localBaseUrl,
+        localApiKey: getExternalAgentApiKey(process.env, 'local'),
+      });
     } catch {
       externalProbe = null;
     }
@@ -143,12 +148,24 @@ if (mode === 'off') {
   let externalAgentText = '';
   if (externalAgent.enabled) {
     const cliInfo = externalProbe?.agents?.[externalAgent.cli];
+    const available = cliInfo?.available === true;
     const permMode = externalAgent.allowBypass ? 'bypass' : 'safe';
     const wrapperPath = path.join(PLUGIN_DIR, 'scripts', 'external-agent.mjs');
-    if (cliInfo?.available === true) {
-      externalAgentText = ` 外部 Agent 已启用（cli=${externalAgent.cli}，scope=${externalAgent.scope}，权限=${permMode}）：可用 \`node "${wrapperPath}" --role <research|self> [--model <id>] ...\` 派发；未覆盖角色或调用失败时回退 \`invoke_subagent\`。`;
+    if (externalAgent.cli === 'local') {
+      const detectedModel = cliInfo?.detectedModel || '';
+      const modelLabel = detectedModel || getExternalAgentModel(externalAgent, 'local') || externalAgent.localModel || 'auto';
+      const statusLabel = available ? '在线' : '离线-自动回退云端';
+      const summary = `外部代理：local (${modelLabel} @ ${localBaseUrl}, scope=${externalAgent.scope}, ${statusLabel})`;
+      externalAgentText = available
+        ? ` ${summary}，权限=${permMode}：可用 \`node "${wrapperPath}" --cli local --role <research|self> --prompt-file <路径> ...\` 派发；未覆盖角色或调用失败时回退原生云端 \`invoke_subagent\`。`
+        : ` ${summary}：当前本地端点不可达，自动回退原生云端 \`invoke_subagent\`。`;
     } else {
-      externalAgentText = ` 外部 Agent 已配置（cli=${externalAgent.cli}），但未检测到该 CLI，自动回退原生 \`invoke_subagent\`。`;
+      const model = getExternalAgentModel(externalAgent, externalAgent.cli);
+      const statusLabel = available ? '可用' : '未安装-自动回退';
+      const summary = `外部代理：${externalAgent.cli} (${model || '默认'}, scope=${externalAgent.scope}, ${statusLabel})`;
+      externalAgentText = available
+        ? ` ${summary}，权限=${permMode}：可用 \`node "${wrapperPath}" --cli ${externalAgent.cli} --role <research|self> --prompt-file <路径> ...\` 派发；未覆盖角色或调用失败时回退 \`invoke_subagent\`。`
+        : ` ${summary}：未检测到该 CLI，自动回退原生 \`invoke_subagent\`。`;
     }
     card += `\n\n${externalAgentText.trim()}`;
   }

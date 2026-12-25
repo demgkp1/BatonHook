@@ -23,15 +23,19 @@ import {
   getHarness,
   isCustomSubagentModel,
   isSubAgent,
+  lastUserInput,
   level1FallbackModel,
   logDecision,
   maskSecrets,
   output,
+  readCapabilities,
   readPayload,
   readSession,
   recordMetric,
+  resolveFanoutCap,
   sessionExists,
   setContext,
+  tierLimits,
   toolName,
   updateRuntimeStatus,
   updateSession,
@@ -43,6 +47,22 @@ const SHELL_TOOLS = new Set(['run_command', 'Bash', 'shell', 'exec_command']);
 const MODEL_ROUTING_ERROR_RE =
   /invalid.*model|unknown\s+model|model.*not\s+found|unsupported.*model|model\s+alias|invalid\s+argument.*model|no\s+such\s+model|model.*unavailable|enum.*model|model.*enum|schema.*model|model.*schema|must\s+be\s+one\s+of.*(?:flash|inherit|pro)/i;
 const NON_ROUTING_ERROR_RE = /cancel|aborted|quota|rate.?limit|429/i;
+const EXTERNAL_AGENT_SCRIPT_RE = /(?:^|[\s"'`\\/])scripts[\\/]external-agent\.mjs(?:$|[\s"'`])/i;
+const EXTERNAL_AGENT_SELF_ROLE_RE = /(?:^|\s)--role(?:=|\s+)["']?self["']?(?=$|\s|[;&|])/i;
+
+export function isExternalAgentSelfCommand(cmdStr) {
+  const text = String(cmdStr || '').trim();
+  if (!text) return false;
+  return EXTERNAL_AGENT_SCRIPT_RE.test(text) && EXTERNAL_AGENT_SELF_ROLE_RE.test(text);
+}
+
+function isCommandExitOk(payload, errText) {
+  if (errText) return false;
+  if (payload?.is_error === true || payload?.tool_response?.is_error === true) return false;
+  const code = payload?.exitCode ?? payload?.exit_code ?? payload?.tool_response?.exitCode ?? payload?.tool_response?.exit_code;
+  if (typeof code === 'number' && Number.isFinite(code) && code !== 0) return false;
+  return true;
+}
 
 export function isModelRoutingError(errText) {
   const text = String(errText || '').trim();
@@ -223,22 +243,23 @@ function run() {
       }
     }
   } else if (SHELL_TOOLS.has(tName)) {
-    /* Branch B: command completion tracking & build lock release */
+    /* Branch B: command completion tracking, build lock release & external-agent Audit grant */
     releaseMatchingBuildLock(toolCallId, convId);
 
+    const args = getArgs(payload);
+    const rawCmd = args.CommandLine || args.command || args.cmd || '';
+    const cmdStr = Array.isArray(rawCmd) ? rawCmd.join(' ') : String(rawCmd || '');
+    const exitOk = isCommandExitOk(payload, errText);
+
     if (isSubAgent(payload)) {
-      const args = getArgs(payload);
-      const rawCmd = args.CommandLine || args.command || args.cmd || '';
-      const cmdStr = Array.isArray(rawCmd) ? rawCmd.join(' ') : String(rawCmd || '');
       const normCmd = cmdStr ? normCommand(maskSecrets(cmdStr).slice(0, 300)) : '';
-      const exitOk = !errText;
       let escalateCount = 0;
 
       const updatedChild = updateSession(convId, (state) => {
         if (Array.isArray(state.subagentCommands)) {
           updateLatestCommandResult(state.subagentCommands, convId, normCmd, exitOk, false);
         }
-        state.consecutiveFailedCmds = errText ? Number(state.consecutiveFailedCmds || 0) + 1 : 0;
+        state.consecutiveFailedCmds = !exitOk ? Number(state.consecutiveFailedCmds || 0) + 1 : 0;
         if (state.consecutiveFailedCmds >= 2) {
           state.suggestEscalate = true;
           escalateCount = state.consecutiveFailedCmds;
@@ -267,6 +288,51 @@ function run() {
           }
           return parentState;
         });
+      }
+    } else if (exitOk && convId && convId !== 'unknown' && isExternalAgentSelfCommand(cmdStr)) {
+      const fanoutInfo = resolveFanoutCap();
+      const fanoutCap = fanoutInfo.cap;
+      const { strategy } = readCapabilities(payload);
+      const baseReads = strategy === 'flash-main-relaxed' ? 6 : 3;
+      const uInput = lastUserInput(payload).trim();
+      let grantedQuota = 0;
+
+      const updated = updateSession(convId, (state) => {
+        const now = Date.now();
+        state.fanoutCap = fanoutCap;
+        state.fanoutMode = fanoutInfo.mode;
+        const limits = state.taskTier ? tierLimits(state.taskTier, strategy, fanoutCap) : null;
+        const auditCap = limits ? limits.auditCap : Math.max(10, fanoutCap * 2);
+        if (state.phase !== 'audit' || !state.auditBatchId) {
+          state.auditBatchId = `${now}-${Math.random().toString(36).slice(2)}`;
+          state.auditStartedAt = now;
+          state.batchFileClaims = {};
+        }
+        state.phase = 'audit';
+        state.auditPendingWakeup = true;
+        state.auditSliceQuota = Math.min(auditCap, Math.max(0, Number(state.auditSliceQuota) || 0) + 2);
+        state.maxReadsAllowed = Math.max(Number(state.maxReadsAllowed) || baseReads, state.auditSliceQuota);
+        state.readsSinceDispatch = [];
+        state.writesSinceDispatch = [];
+        state.lastSpawnAt = now;
+        state.strategy = strategy;
+        if (uInput) {
+          state.lastSpawnUserInput = uInput;
+          state.lastUserInput = uInput;
+        }
+        grantedQuota = state.auditSliceQuota;
+        return state;
+      });
+
+      if (updated) {
+        logDecision({
+          hook: 'post-tool-use',
+          action: 'external-agent-audit-grant',
+          mode,
+          auditSliceQuota: grantedQuota,
+        });
+        const auditNote = `[${BRAND_NAME}] 外部代理 (self) 已完成，已授予 2 次 Audit 抽检切片额度（≤80行）。`;
+        additionalContext = additionalContext ? `${additionalContext}\n${auditNote}` : auditNote;
       }
     }
   }

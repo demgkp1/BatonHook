@@ -26,6 +26,9 @@ import {
   escalateTier,
   externalAgentAppliesToRole,
   getArgs,
+  getExternalAgentApiKey,
+  getExternalAgentBaseUrl,
+  getExternalAgentModel,
   isCustomSubagentModel,
   isSubAgent,
   lastUserInput,
@@ -136,6 +139,44 @@ function appendContract(text, contract) {
   return next;
 }
 
+function externalPermLabel(extCfg, targetRole) {
+  const cli = extCfg.cli;
+  if (cli === 'local') {
+    return targetRole === 'research' ? 'read-only' : (extCfg.allowBypass ? 'bypass' : 'workspace-write');
+  }
+  if (cli === 'codex') {
+    return targetRole === 'research' ? 'read-only' : (extCfg.allowBypass ? 'danger-full-access' : 'workspace-write');
+  }
+  if (cli === 'gemini') {
+    return targetRole === 'research' ? 'plan' : (extCfg.allowBypass ? 'yolo' : 'auto_edit');
+  }
+  if (cli === 'qwen') {
+    return targetRole === 'research' ? 'plan' : (extCfg.allowBypass ? 'yolo' : 'auto-edit');
+  }
+  if (cli === 'opencode') {
+    return targetRole === 'research' ? 'plan' : (extCfg.allowBypass ? 'build(auto)' : 'build');
+  }
+  if (targetRole === 'research') {
+    return extCfg.allowBypass && cli === 'codebuddy' ? 'bypass(read-only)' : 'plan';
+  }
+  return extCfg.allowBypass ? 'bypass' : 'acceptEdits';
+}
+
+function withAdditionalContext(response, extraParts) {
+  if (!Array.isArray(extraParts) || extraParts.length === 0) return response;
+  const parts = [];
+  if (typeof response?.additionalContext === 'string' && response.additionalContext.trim()) {
+    parts.push(response.additionalContext.trim());
+  }
+  for (const item of extraParts) {
+    if (typeof item === 'string' && item.trim()) {
+      parts.push(item.trim());
+    }
+  }
+  if (parts.length === 0) return response;
+  return { ...response, additionalContext: parts.join('\n') };
+}
+
 function decide() {
   const payload = readPayload();
   setContext(payload);
@@ -171,6 +212,7 @@ function decide() {
   let admittedResearchSpawns = 0;
   let currentState = null;
   let orch = { active: false };
+  const extraContext = [];
 
   if (!sub) {
     if (tool === INVOKE) {
@@ -184,19 +226,42 @@ function decide() {
         try {
           const extCfg = resolveExternalAgentConfig();
           if (externalAgentAppliesToRole(extCfg, targetRole)) {
-            const avail = probeExternalAgents({ force: false })?.agents?.[extCfg.cli];
-            if (avail && avail.available) {
+            const localBaseUrl = getExternalAgentBaseUrl(extCfg, 'local') || extCfg.localBaseUrl;
+            const probe = probeExternalAgents({
+              force: false,
+              localBaseUrl,
+              localApiKey: getExternalAgentApiKey(process.env, 'local'),
+            });
+            const agentInfo = probe?.agents?.[extCfg.cli];
+            if (agentInfo?.available === true) {
               const wrapperPath = path.join(PLUGIN_DIR, 'scripts', 'external-agent.mjs');
-              const permLabel = targetRole === 'research'
-                ? (extCfg.allowBypass && extCfg.cli === 'codebuddy' ? 'bypass(read-only)' : 'plan')
-                : (extCfg.allowBypass ? 'bypass' : 'acceptEdits');
+              const permLabel = externalPermLabel(extCfg, targetRole);
+              const isLocal = extCfg.cli === 'local';
+              const localModel = agentInfo.detectedModel || getExternalAgentModel(extCfg, 'local') || extCfg.localModel || 'auto';
+              const localHint = isLocal
+                ? `\n本地模型已就绪：${localModel} @ ${localBaseUrl}（并发默认受本地显存锁保护，上限 ${extCfg.localMaxConcurrency || 1} 路；如需多路云端高并发扇出，请在用户原话中使用 [NATIVE-SUBAGENT]）。`
+                : '';
               const reason =
-                `【外部 Agent 已启用】当前已配置使用 ${extCfg.cli}（scope=${extCfg.scope}，权限=${permLabel}），禁止直接派发 AGY 原生 invoke_subagent(${typeName || targetRole})。\n` +
-                `请改用 run_command 调用外部 CLI：\n` +
-                `node "${wrapperPath}" --role ${targetRole} [--model <id>] --cwd "<工作区路径>" --prompt "<任务内容>"\n` +
-                `（若本轮确需回退 AGY 原生子代理，请在侧边栏关闭外部 Agent 或由用户输入 [NATIVE-SUBAGENT]。）`;
+                `【外部 Agent 已启用】当前已配置使用 ${extCfg.cli}（scope=${extCfg.scope}，权限=${permLabel}），禁止直接派发 AGY 原生 invoke_subagent(${typeName || targetRole})。${localHint}\n` +
+                `请改用 run_command 调用外部代理：\n` +
+                `node "${wrapperPath}" --cli ${extCfg.cli} --role ${targetRole} --prompt-file "<任务文件路径>" [--model <id>] --cwd "<工作区路径>"\n` +
+                `（也支持 --prompt "<任务内容>"；若本轮确需回退 AGY 原生子代理，请在侧边栏关闭外部 Agent 或由用户输入 [NATIVE-SUBAGENT]。）`;
               logDecision({ hook: 'guard-subagent', tool, action: mode === 'enforce' ? 'deny' : 'would-deny', mode, reason: `redirect to external agent ${extCfg.cli} (${targetRole})` });
               if (mode === 'enforce') return { decision: 'deny', reason };
+            } else {
+              const fallbackNotice = extCfg.cli === 'local'
+                ? `[${BRAND_NAME}] 本地模型端点 (${localBaseUrl}) 当前离线或不可达，本轮已自动回退原生云端模型。`
+                : `[${BRAND_NAME}] 外部 CLI (${extCfg.cli}) 未检测到可用安装，本轮已自动回退原生云端模型。`;
+              extraContext.push(fallbackNotice);
+              logDecision({
+                hook: 'guard-subagent',
+                tool,
+                action: 'external-agent-fallback',
+                mode,
+                cli: extCfg.cli,
+                role: targetRole,
+                reason: agentInfo?.error || 'unavailable',
+              });
             }
           }
         } catch {
@@ -444,10 +509,10 @@ function decide() {
         contract: Boolean(promptKey && overwrite[promptKey]),
         forced,
       });
-      return { decision: 'allow', overwrite };
+      return withAdditionalContext({ decision: 'allow', overwrite }, extraContext);
     }
     logDecision({ hook: 'guard-subagent', tool, action: 'pass', mode, typeName, modelName: currentModel, model });
-    return ALLOW;
+    return withAdditionalContext(ALLOW, extraContext);
   }
 
   /* custom subagent definition: enforce contract in SystemPrompt ---------- */

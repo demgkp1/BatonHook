@@ -189,6 +189,67 @@ try {
   await page.unroute('**/api/state');
   pass('runtime hydrogen status, updateCheck release link and localized reasonCode');
 
+  const requestsBeforeTheme = requests.length;
+  await page.evaluate(() => window.postMessage({
+    type: 'theme-change',
+    payload: {
+      cssVariables: {
+        '--background': '#eff1f5',
+        '--card': '#ffffff',
+        '--foreground': '#4c4f69',
+        '--muted-foreground': '#6c6f85',
+        '--primary': '#1e66f5',
+        '--primary-foreground': '#ffffff',
+        '--font-family': '"ThemeSans", sans-serif',
+      },
+    },
+  }, '*'));
+  await page.waitForFunction(() => (
+    document.documentElement.getAttribute('data-theme') === 'light'
+    && getComputedStyle(document.body).backgroundColor === 'rgb(239, 241, 245)'
+    && getComputedStyle(document.querySelector('#save')).backgroundColor === 'rgb(30, 102, 245)'
+  ), null, { timeout: 5000 }).catch(() => {});
+  const lightTheme = await page.evaluate(() => ({
+    dataTheme: document.documentElement.getAttribute('data-theme'),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    bodyColor: getComputedStyle(document.body).color,
+    bodyFont: getComputedStyle(document.body).fontFamily,
+    saveBg: getComputedStyle(document.querySelector('#save')).backgroundColor,
+  }));
+  assert.equal(lightTheme.dataTheme, 'light');
+  assert.equal(lightTheme.bodyBg, 'rgb(239, 241, 245)');
+  assert.equal(lightTheme.bodyColor, 'rgb(76, 79, 105)');
+  assert.equal(lightTheme.bodyFont.includes('ThemeSans'), true);
+  assert.equal(lightTheme.saveBg, 'rgb(30, 102, 245)');
+
+  await page.evaluate(() => window.postMessage({
+    type: 'theme-change',
+    payload: {
+      cssVariables: {
+        '--background': '#1a1b26',
+        '--card': '#24283b',
+        '--foreground': '#c0caf5',
+        '--primary': '#7aa2f7',
+        '--primary-foreground': '#15161e',
+      },
+    },
+  }, '*'));
+  await page.waitForFunction(() => (
+    document.documentElement.getAttribute('data-theme') === 'dark'
+    && getComputedStyle(document.body).backgroundColor === 'rgb(26, 27, 38)'
+    && getComputedStyle(document.querySelector('#save')).backgroundColor === 'rgb(122, 162, 247)'
+  ), null, { timeout: 5000 }).catch(() => {});
+  const darkTheme = await page.evaluate(() => ({
+    dataTheme: document.documentElement.getAttribute('data-theme'),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    saveBg: getComputedStyle(document.querySelector('#save')).backgroundColor,
+  }));
+  assert.equal(darkTheme.dataTheme, 'dark');
+  assert.equal(darkTheme.bodyBg, 'rgb(26, 27, 38)');
+  assert.equal(darkTheme.saveBg, 'rgb(122, 162, 247)');
+  assert.equal(requests.length, requestsBeforeTheme);
+  pass('live AGY theme-change plugin sync switches light and dark themes without reload');
+
   await page.route('**/api/state', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: '<img onerror="bad()">本机未就绪' }) }));
   await page.reload(); await $('retry').waitFor(); await message('connection-text', '<img');
   assert.equal(await $('connection').locator('img').count(), 0); assert.equal(await $('save').isDisabled(), true);
@@ -206,6 +267,7 @@ try {
   await page.keyboard.press('ArrowRight');
   assert.equal(await selectedModel(), 'flash');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
   assert.equal(await $('reset').isVisible(), true); assert.equal(mutations().length, postCount);
   await $('discard').click(); assert.equal(await selectedModel(), 'auto'); assert.equal(await selectedTier(), 'auto');
   assert.deepEqual(errors, []); assert.deepEqual(outside, []);

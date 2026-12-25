@@ -42,14 +42,14 @@ try {
   });
   test('dry run validates the layout without creating plugin files', () => {
     const out = installRuntime(target, { dryRun: true });
-    assert.equal(out.files, 21 + panelFiles.length);
+    assert.equal(out.files, 22 + panelFiles.length);
     assert.equal(fs.existsSync(path.join(target, 'plugin.json')), false);
     assert.equal(fs.existsSync(path.join(target, 'sidecars')), false);
     checkState();
   });
   test('Antigravity install contains only runtime files and keeps user state', () => {
     const out = installRuntime(target);
-    assert.equal(out.files, 21 + panelFiles.length);
+    assert.equal(out.files, 22 + panelFiles.length);
     const agyFiles = runtimeEntries({ platform: 'antigravity' }).map(({ to }) => to);
     assert(agyFiles.includes('scripts/post-tool-use.mjs'), 'scripts/post-tool-use.mjs');
     assert.deepEqual(agyFiles.filter(file => file.startsWith('sidecars/')).sort(), [...panelFiles].sort());

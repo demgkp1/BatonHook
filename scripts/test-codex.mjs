@@ -413,7 +413,7 @@ await test('both platform ZIPs use exact independent allowlists',()=>{
  const native=pack.createReleaseZip({...options,platform:'antigravity'});
  assert.equal(path.basename(native.outFile),`batonhook-antigravity-v${version}.zip`);
  const nativeEntries=pack.verifyZipLayout(native.outFile,runtimeEntries({platform:'antigravity'}).map(e=>e.to));
- assert.equal(nativeEntries.filter(e=>!e.endsWith('/')).length,21+panelFiles.length);
+ assert.equal(nativeEntries.filter(e=>!e.endsWith('/')).length,22+panelFiles.length);
  for(const file of [...updaterFiles,...panelFiles])assert(nativeEntries.includes('batonhook/'+file),'AGY ZIP must retain '+file);
 });
 await test('UserPromptSubmit resolves XL tier from git changedFiles and M in empty non-git dir',()=>{

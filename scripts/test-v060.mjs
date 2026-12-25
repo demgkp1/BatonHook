@@ -44,7 +44,7 @@ function hook(script,payload,env={}) {
 }
 function concurrent(script,payload) {
   return new Promise((resolve,reject)=>{
-    const child=spawn(process.execPath,[path.join(ROOT,'scripts',script)],{env:process.env,cwd:ROOT,windowsHide:true,stdio:['pipe','pipe','pipe']});
+    const child=spawn(process.execPath,[path.join(ROOT,'scripts',script)],{env:{...process.env,BATON_LOCK_TIMEOUT_MS:process.env.BATON_LOCK_TIMEOUT_MS||'15000'},cwd:ROOT,windowsHide:true,stdio:['pipe','pipe','pipe']});
     let stdout='',stderr='';
     child.stdout.on('data',data=>{stdout+=data;});child.stderr.on('data',data=>{stderr+=data;});
     child.once('error',reject);child.once('exit',code=>{

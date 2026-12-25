@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { startPanel } from '../sidecars/panel/main.mjs';
+import { getExternalAgentApiKey } from './lib.mjs';
 
 const uiToken = 'simulated-host-ui-token';
 const defaults = { model: 'auto', taskTier: 'auto' };
@@ -34,18 +35,63 @@ const defaultExternalAgent = {
   allowBypass: false,
   claudeModel: '',
   codebuddyModel: '',
+  codexModel: '',
+  geminiModel: '',
+  qwenModel: '',
+  opencodeModel: '',
+  localModel: '',
+  claudeBaseUrl: '',
+  codexBaseUrl: '',
+  qwenBaseUrl: '',
+  localBaseUrl: 'http://127.0.0.1:8080',
+  localMaxConcurrency: 1,
+  localContextTokens: 32768,
+  localStripThinking: true,
 };
 const defaultExternalAgentChoices = {
-  cli: ['claude', 'codebuddy'],
+  cli: ['claude', 'codebuddy', 'codex', 'gemini', 'qwen', 'opencode', 'local'],
   scope: ['all', 'self', 'research'],
 };
 const defaultExternalAgentAvailability = {
   checkedAt: 12345,
+  localCheckedAt: 12345,
   agents: {
     claude: { available: true, version: '2.1.0', path: '/fixture/claude', error: null },
     codebuddy: { available: false, version: null, path: null, error: 'not found' },
+    codex: { available: false, version: null, path: null, error: 'not found' },
+    gemini: { available: false, version: null, path: null, error: 'not found' },
+    qwen: { available: false, version: null, path: null, error: 'not found' },
+    opencode: { available: false, version: null, path: null, error: 'not found' },
+    local: {
+      available: false,
+      baseUrl: 'http://127.0.0.1:8080',
+      detectedModel: '',
+      models: [],
+      contextLength: 0,
+      version: '',
+      path: 'http://127.0.0.1:8080',
+      error: 'ECONNREFUSED',
+    },
   },
 };
+const expectedPreviewAgents = (localBaseUrl = 'http://127.0.0.1:8080') => ({
+  claude: { available: false, version: null, path: null, error: 'preview' },
+  codebuddy: { available: false, version: null, path: null, error: 'preview' },
+  codex: { available: false, version: null, path: null, error: 'preview' },
+  gemini: { available: false, version: null, path: null, error: 'preview' },
+  qwen: { available: false, version: null, path: null, error: 'preview' },
+  opencode: { available: false, version: null, path: null, error: 'preview' },
+  local: {
+    available: false,
+    baseUrl: localBaseUrl,
+    detectedModel: '',
+    models: [],
+    contextLength: 0,
+    version: '',
+    path: localBaseUrl,
+    error: 'preview',
+  },
+});
 const defaultExternalResponse = {
   externalAgent: defaultExternalAgent,
   externalAgentChoices: defaultExternalAgentChoices,
@@ -187,6 +233,10 @@ test('desktop GET shows local state without running an update; assets are an exp
     experimentalModelPresets,
     externalAgent,
     externalAgentChoices,
+    externalAgentLocalPresets,
+    externalAgentLocalConcurrencyChoices,
+    externalAgentLocalContextChoices,
+    externalAgentBaseUrlClis,
     externalAgentAvailability,
     ...data
   } = await first.json();
@@ -212,6 +262,10 @@ test('desktop GET shows local state without running an update; assets are an exp
   assert.deepEqual(orchestrator, defaultOrch);
   assert.deepEqual(externalAgent, defaultExternalAgent);
   assert.deepEqual(externalAgentChoices, defaultExternalAgentChoices);
+  assert.equal(externalAgentLocalPresets.ollama, 'http://127.0.0.1:11434');
+  assert.deepEqual(externalAgentLocalConcurrencyChoices, [1, 2, 4]);
+  assert.deepEqual(externalAgentLocalContextChoices, [16384, 32768, 65536, 131072]);
+  assert.deepEqual(externalAgentBaseUrlClis, ['claude', 'codex', 'qwen', 'local']);
   assert.deepEqual(externalAgentAvailability, defaultExternalAgentAvailability);
   assert.equal(routeFallback, null);
   assert.deepEqual(bypassTurn, defaultBypass);
@@ -228,6 +282,10 @@ test('desktop GET shows local state without running an update; assets are an exp
     orchestrator,
     externalAgent,
     externalAgentChoices,
+    externalAgentLocalPresets,
+    externalAgentLocalConcurrencyChoices,
+    externalAgentLocalContextChoices,
+    externalAgentBaseUrlClis,
     externalAgentAvailability,
     routeFallback,
     bypassTurn,
@@ -287,6 +345,90 @@ test('native fetch bridge takes the iframe token and sends JSON, without exposin
   await assert.rejects(win.sidecar.fetch('https://invalid.example/'), /same-origin/);
   const existing = { fetch() {} }; win.sidecar = existing; load();
   assert.equal(win.sidecar, existing); // do not replace the desktop's own bridge
+});
+
+test('preload host theme-change listener syncs validated CSS variables and preserves fetch-only sidecar bridge', async t => {
+  const { get, base } = await fixture(t);
+  const source = await (await get('/preload.js')).text();
+  const listeners = new Map();
+  const applied = new Map();
+  const parentWin = { id: 'host-parent' };
+  const foreignWin = { id: 'untrusted-source' };
+  const page = new URL(`/?token=${uiToken}&conversationId=test`, base);
+  const win = {
+    location: page,
+    fetch,
+    parent: parentWin,
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+  };
+  const doc = {
+    documentElement: {
+      style: {
+        setProperty(key, value) { applied.set(key, value); },
+      },
+    },
+  };
+  const load = () => runInNewContext(source, { window: win, document: doc, URL, URLSearchParams, Headers });
+  load();
+  load(); // listener binds once via __batonThemeBound
+  assert.deepEqual(Object.keys(win.sidecar), ['fetch']);
+  const messageListeners = listeners.get('message') || [];
+  assert.equal(messageListeners.length, 1);
+  const dispatch = event => { for (const fn of messageListeners) fn(event); };
+
+  dispatch({
+    source: parentWin,
+    data: {
+      type: 'theme-change',
+      payload: {
+        cssVariables: {
+          '--background': ' #eff1f5 ',
+          '--foreground': '#4c4f69',
+          '--primary': '#1e66f5',
+          '--font-family': '"ThemeSans", sans-serif',
+        },
+      },
+    },
+  });
+  assert.deepEqual(Object.fromEntries(applied), {
+    '--background': '#eff1f5',
+    '--foreground': '#4c4f69',
+    '--primary': '#1e66f5',
+    '--font-family': '"ThemeSans", sans-serif',
+  });
+
+  applied.clear();
+  dispatch({ source: win, data: { type: 'theme-change', payload: { cssVariables: { '--card': '#ffffff' } } } });
+  dispatch({ source: null, data: { type: 'theme-change', payload: { cssVariables: { '--border': '#ccd0da' } } } });
+  assert.deepEqual(Object.fromEntries(applied), { '--card': '#ffffff', '--border': '#ccd0da' });
+
+  applied.clear();
+  dispatch({
+    source: parentWin,
+    data: {
+      type: 'theme-change',
+      payload: {
+        cssVariables: {
+          background: '#000000',
+          '--bad key': '#000000',
+          '--non-string-num': 123,
+          '--non-string-obj': { color: '#fff' },
+          '--empty-val': '   ',
+          '--too-long': 'a'.repeat(513),
+          '--unsafe-semi': 'red; background: url(x)',
+          '--unsafe-tag': '<script>alert(1)</script>',
+          '--unsafe-brace': 'red { color: blue }',
+        },
+      },
+    },
+  });
+  dispatch({ source: parentWin, data: { type: 'other-event', payload: { cssVariables: { '--background': '#111111' } } } });
+  dispatch({ source: foreignWin, data: { type: 'theme-change', payload: { cssVariables: { '--background': '#222222' } } } });
+  assert.equal(applied.size, 0);
+  assert.deepEqual(Object.keys(win.sidecar), ['fetch']);
 });
 
 test('POST requires the SDK token when configured (header before query) and an independent per-instance CSRF token', async t => {
@@ -455,16 +597,15 @@ test('browser preview persists only until close, serves no host bridge and never
   assert.deepEqual(externalAgent, defaultExternalAgent);
   assert.deepEqual(externalAgentChoices, defaultExternalAgentChoices);
   assert.equal(typeof externalAgentAvailability.checkedAt, 'number');
-  assert.deepEqual(externalAgentAvailability.agents, {
-    claude: { available: false, version: null, path: null, error: 'preview' },
-    codebuddy: { available: false, version: null, path: null, error: 'preview' },
-  });
+  assert.equal(typeof externalAgentAvailability.localCheckedAt, 'number');
+  assert.deepEqual(externalAgentAvailability.agents, expectedPreviewAgents());
   assert.deepEqual(settings, defaults);
   const next = { model: 'pro', taskTier: 'L' };
   const r = await get('/api/settings', asPost({ csrfToken, ...next }, { Origin: base }));
   assert.equal(r.status, 200);
   const previewSaved = await r.json();
   assert.equal(typeof previewSaved.externalAgentAvailability?.checkedAt, 'number');
+  assert.equal(typeof previewSaved.externalAgentAvailability?.localCheckedAt, 'number');
   assert.deepEqual(previewSaved, {
     ok: true,
     settings: next,
@@ -475,10 +616,8 @@ test('browser preview persists only until close, serves no host bridge and never
     externalAgentChoices: defaultExternalAgentChoices,
     externalAgentAvailability: {
       checkedAt: previewSaved.externalAgentAvailability.checkedAt,
-      agents: {
-        claude: { available: false, version: null, path: null, error: 'preview' },
-        codebuddy: { available: false, version: null, path: null, error: 'preview' },
-      },
+      localCheckedAt: previewSaved.externalAgentAvailability.localCheckedAt,
+      agents: expectedPreviewAgents(),
     },
   });
   assert.deepEqual((await (await get('/api/state')).json()).settings, next);
@@ -914,13 +1053,19 @@ test('POST /api/settings validates and persists externalAgent settings', { timeo
     'claude',
     { unknownField: true },
     { enabled: 'yes' },
-    { cli: 'codex' },
+    { cli: 'unknown-cli' },
     { cli: 123 },
     { scope: 'invalid' },
     { allowBypass: 1 },
     { claudeModel: 123 },
     { claudeModel: 'bad model' },
     { codebuddyModel: 'bad;cmd' },
+    { localBaseUrl: 'ftp://127.0.0.1:8080' },
+    { localBaseUrl: 'http://user:pass@127.0.0.1:8080' },
+    { localBaseUrl: 123 },
+    { localMaxConcurrency: 3 },
+    { localContextTokens: 1024 },
+    { localStripThinking: 'yes' },
   ]) {
     await errorResponse(await get('/api/settings', asPost({ csrfToken, externalAgent: bad }, auth)), 400, 'INVALID_EXTERNAL_AGENT');
   }
@@ -939,6 +1084,7 @@ test('POST /api/settings validates and persists externalAgent settings', { timeo
   }, auth));
   assert.equal(firstRes.status, 200);
   const expectedFirst = {
+    ...defaultExternalAgent,
     enabled: true,
     cli: 'codebuddy',
     scope: 'research',
@@ -969,6 +1115,35 @@ test('POST /api/settings validates and persists externalAgent settings', { timeo
   assert.equal(calls.readExternalAgent, 2);
   assert.deepEqual(calls.writeExternalAgent, [expectedFirst, expectedSecond]);
   assert.deepEqual((await (await get('/api/state')).json()).externalAgent, expectedSecond);
+
+  // Save local backend settings and verify URL normalization + forced re-probe when localBaseUrl changes
+  const localRes = await get('/api/settings', asPost({
+    csrfToken,
+    externalAgent: {
+      cli: 'local',
+      localBaseUrl: 'http://127.0.0.1:11434/v1/',
+      localModel: 'qwen2.5-coder:32b',
+      localMaxConcurrency: 2,
+      localContextTokens: 65536,
+      localStripThinking: false,
+    },
+  }, auth));
+  assert.equal(localRes.status, 200);
+  const expectedThird = {
+    ...expectedSecond,
+    cli: 'local',
+    localBaseUrl: 'http://127.0.0.1:11434',
+    localModel: 'qwen2.5-coder:32b',
+    localMaxConcurrency: 2,
+    localContextTokens: 65536,
+    localStripThinking: false,
+  };
+  const localJson = await localRes.json();
+  assert.equal(localJson.ok, true);
+  assert.deepEqual(localJson.externalAgent, expectedThird);
+  const lastProbeCall = calls.probeExternalAgents[calls.probeExternalAgents.length - 1];
+  assert.equal(lastProbeCall.force, true);
+  assert.equal(lastProbeCall.localBaseUrl, 'http://127.0.0.1:11434');
 
   // Real disk persistence check: writes external-agent.json cleanly
   const stateDir = mkdtempSync(join(tmpdir(), 'pfo-panel-extagent-'));
@@ -1008,24 +1183,18 @@ test('POST /api/settings validates and persists externalAgent settings', { timeo
   }, auth));
   assert.equal(diskPost.status, 200);
   assert.equal(existsSync(extAgentFile), true);
-  assert.deepEqual(JSON.parse(readFileSync(extAgentFile, 'utf8')), {
+  const expectedDisk = {
+    ...defaultExternalAgent,
     enabled: true,
     cli: 'codebuddy',
     scope: 'self',
     allowBypass: true,
-    claudeModel: '',
     codebuddyModel: 'glm-4.7',
-  });
+  };
+  assert.deepEqual(JSON.parse(readFileSync(extAgentFile, 'utf8')), expectedDisk);
 
   const state2 = await (await fetch(`${url}/api/state`)).json();
-  assert.deepEqual(state2.externalAgent, {
-    enabled: true,
-    cli: 'codebuddy',
-    scope: 'self',
-    allowBypass: true,
-    claudeModel: '',
-    codebuddyModel: 'glm-4.7',
-  });
+  assert.deepEqual(state2.externalAgent, expectedDisk);
 
   child.kill('SIGTERM');
   await closed;
@@ -1034,11 +1203,13 @@ test('POST /api/settings validates and persists externalAgent settings', { timeo
 test('POST /api/refresh-external-agents enforces auth, CSRF, exactKeys and forces external agent probe', async t => {
   const { calls, get } = await fixture(t);
   const { csrfToken } = await (await get('/api/state')).json();
+  const expectedLocalApiKey = getExternalAgentApiKey(process.env, 'local');
 
   await errorResponse(await get('/api/refresh-external-agents'), 405, 'METHOD_NOT_ALLOWED');
   await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken })), 401, 'UNAUTHORIZED');
   await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken: 'wrong' }, auth)), 403, 'INVALID_CSRF');
   await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken, extra: true }, auth)), 400, 'INVALID_PAYLOAD');
+  await errorResponse(await get('/api/refresh-external-agents', asPost({ csrfToken, localBaseUrl: 'ftp://bad' }, auth)), 400, 'INVALID_EXTERNAL_AGENT');
 
   const refreshRes = await get('/api/refresh-external-agents', asPost({ csrfToken }, auth));
   assert.equal(refreshRes.status, 200);
@@ -1046,7 +1217,17 @@ test('POST /api/refresh-external-agents enforces auth, CSRF, exactKeys and force
     ok: true,
     externalAgentAvailability: defaultExternalAgentAvailability,
   });
-  assert.deepEqual(calls.probeExternalAgents, [{ force: false }, { force: true }]);
+
+  const customRefresh = await get('/api/refresh-external-agents', asPost({
+    csrfToken,
+    localBaseUrl: 'http://127.0.0.1:11434/v1',
+  }, auth));
+  assert.equal(customRefresh.status, 200);
+  assert.deepEqual(calls.probeExternalAgents, [
+    { force: false, localBaseUrl: 'http://127.0.0.1:8080', localApiKey: expectedLocalApiKey },
+    { force: true, localBaseUrl: 'http://127.0.0.1:8080', localApiKey: expectedLocalApiKey },
+    { force: true, localBaseUrl: 'http://127.0.0.1:11434', localApiKey: expectedLocalApiKey },
+  ]);
 
   const previewFixture = await fixture(t, { preview: true, token: '' });
   const previewState = await (await previewFixture.get('/api/state')).json();
@@ -1055,9 +1236,7 @@ test('POST /api/refresh-external-agents enforces auth, CSRF, exactKeys and force
   const previewJson = await previewRefresh.json();
   assert.equal(previewJson.ok, true);
   assert.equal(typeof previewJson.externalAgentAvailability?.checkedAt, 'number');
-  assert.deepEqual(previewJson.externalAgentAvailability?.agents, {
-    claude: { available: false, version: null, path: null, error: 'preview' },
-    codebuddy: { available: false, version: null, path: null, error: 'preview' },
-  });
+  assert.equal(typeof previewJson.externalAgentAvailability?.localCheckedAt, 'number');
+  assert.deepEqual(previewJson.externalAgentAvailability?.agents, expectedPreviewAgents());
   assert.deepEqual(previewFixture.calls.probeExternalAgents, []);
 });

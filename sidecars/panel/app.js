@@ -9,8 +9,33 @@
   const TASK_TIERS = ['auto', 'S', 'M', 'L', 'XL'];
   const MAX_FANOUT_CHOICES = ['auto', '5', '8', '10', '12', '16'];
   const ORCH_MODES = ['coexist', 'lite-full'];
-  const EXTERNAL_AGENT_CLIS = ['claude', 'codebuddy'];
+  const EXTERNAL_AGENT_CLIS = ['local', 'claude', 'codebuddy', 'codex', 'gemini', 'qwen', 'opencode'];
   const EXTERNAL_AGENT_SCOPES = ['all', 'self', 'research'];
+  const EXTERNAL_AGENT_MODEL_RE = /^[a-z0-9][a-z0-9._:/#-]{0,127}$/i;
+  const EXTERNAL_AGENT_LOCAL_PRESETS = Object.freeze({
+    ollama: 'http://127.0.0.1:11434',
+    strata: 'http://127.0.0.1:8080',
+    vllm: 'http://127.0.0.1:8000',
+    lmstudio: 'http://127.0.0.1:1234',
+  });
+  const EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES = [1, 2, 4];
+  const EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES = [16384, 32768, 65536, 131072];
+  const EXTERNAL_AGENT_BASE_URL_CLIS = ['claude', 'codex', 'qwen', 'local'];
+  const EXTERNAL_AGENT_MODEL_INPUTS = Object.freeze([
+    ['claudeModel', 'external-agent-claude-model', 'external-agent-claude-model-error'],
+    ['codebuddyModel', 'external-agent-codebuddy-model', 'external-agent-codebuddy-model-error'],
+    ['codexModel', 'external-agent-codex-model', 'external-agent-codex-model-error'],
+    ['geminiModel', 'external-agent-gemini-model', 'external-agent-gemini-model-error'],
+    ['qwenModel', 'external-agent-qwen-model', 'external-agent-qwen-model-error'],
+    ['opencodeModel', 'external-agent-opencode-model', 'external-agent-opencode-model-error'],
+    ['localModel', 'external-agent-local-model', 'external-agent-local-model-error'],
+  ]);
+  const EXTERNAL_AGENT_BASE_URL_INPUTS = Object.freeze([
+    ['claudeBaseUrl', 'external-agent-claude-base-url', 'external-agent-claude-base-url-error'],
+    ['codexBaseUrl', 'external-agent-codex-base-url', 'external-agent-codex-base-url-error'],
+    ['qwenBaseUrl', 'external-agent-qwen-base-url', 'external-agent-qwen-base-url-error'],
+    ['localBaseUrl', 'external-agent-local-base-url', 'external-agent-local-base-url-error'],
+  ]);
   const DEFAULT_EXTERNAL_AGENT = Object.freeze({
     enabled: false,
     cli: 'claude',
@@ -18,7 +43,20 @@
     allowBypass: false,
     claudeModel: '',
     codebuddyModel: '',
+    codexModel: '',
+    geminiModel: '',
+    qwenModel: '',
+    opencodeModel: '',
+    localModel: '',
+    claudeBaseUrl: '',
+    codexBaseUrl: '',
+    qwenBaseUrl: '',
+    localBaseUrl: 'http://127.0.0.1:8080',
+    localMaxConcurrency: 1,
+    localContextTokens: 32768,
+    localStripThinking: true,
   });
+  const EXTERNAL_AGENT_KEYS = Object.freeze(Object.keys(DEFAULT_EXTERNAL_AGENT));
   const INSTALL_KIND_KEYS = {
     global: 'installKind.global',
     workspace: 'installKind.workspace',
@@ -62,6 +100,7 @@
   let presetTarget = 'worker';
   let lastStandard = { research: 'auto', worker: 'auto' };
   let slugErrors = { research: false, worker: false };
+  let extFieldErrors = {};
 
   const t = (key, vars) => I18n.t(lang, key, vars);
   const text = value => typeof value === 'string' && value.trim() !== '';
@@ -86,8 +125,51 @@
   const isOrchMode = mode => typeof mode === 'string' && ORCH_MODES.includes(mode);
   const isExtCli = cli => typeof cli === 'string' && EXTERNAL_AGENT_CLIS.includes(cli);
   const isExtScope = scope => typeof scope === 'string' && EXTERNAL_AGENT_SCOPES.includes(scope);
+  const isValidExternalBaseUrl = raw => {
+    if (typeof raw !== 'string') return false;
+    if (/[\x00-\x1f\x7f]/.test(raw)) return false;
+    const trimmed = raw.trim();
+    if (!trimmed) return true;
+    if (/\s/.test(trimmed)) return false;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const normalizeComparableBaseUrl = raw => {
+    if (typeof raw !== 'string' || !raw.trim()) return '';
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      let pathname = parsed.pathname.replace(/\/+$/, '');
+      while (/\/v1$/i.test(pathname)) {
+        pathname = pathname.slice(0, -3).replace(/\/+$/, '');
+      }
+      return `${parsed.origin}${pathname}`;
+    } catch {
+      return '';
+    }
+  };
+  const isLoopbackBaseUrl = raw => {
+    if (typeof raw !== 'string' || !raw.trim()) return true;
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+    } catch {
+      return true;
+    }
+  };
   const normalizeExternalAgent = raw => {
     const src = raw && typeof raw === 'object' ? raw : DEFAULT_EXTERNAL_AGENT;
+    const concNum = Number(src.localMaxConcurrency);
+    const ctxNum = Number(src.localContextTokens);
+    const rawLocalUrl = typeof src.localBaseUrl === 'string' ? src.localBaseUrl.trim() : '';
     return {
       enabled: Boolean(src.enabled),
       cli: isExtCli(src.cli) ? src.cli : DEFAULT_EXTERNAL_AGENT.cli,
@@ -95,6 +177,24 @@
       allowBypass: Boolean(src.allowBypass),
       claudeModel: typeof src.claudeModel === 'string' ? src.claudeModel.trim() : '',
       codebuddyModel: typeof src.codebuddyModel === 'string' ? src.codebuddyModel.trim() : '',
+      codexModel: typeof src.codexModel === 'string' ? src.codexModel.trim() : '',
+      geminiModel: typeof src.geminiModel === 'string' ? src.geminiModel.trim() : '',
+      qwenModel: typeof src.qwenModel === 'string' ? src.qwenModel.trim() : '',
+      opencodeModel: typeof src.opencodeModel === 'string' ? src.opencodeModel.trim() : '',
+      localModel: typeof src.localModel === 'string' ? src.localModel.trim() : '',
+      claudeBaseUrl: typeof src.claudeBaseUrl === 'string' ? src.claudeBaseUrl.trim() : '',
+      codexBaseUrl: typeof src.codexBaseUrl === 'string' ? src.codexBaseUrl.trim() : '',
+      qwenBaseUrl: typeof src.qwenBaseUrl === 'string' ? src.qwenBaseUrl.trim() : '',
+      localBaseUrl: rawLocalUrl || DEFAULT_EXTERNAL_AGENT.localBaseUrl,
+      localMaxConcurrency: EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES.includes(concNum)
+        ? concNum
+        : DEFAULT_EXTERNAL_AGENT.localMaxConcurrency,
+      localContextTokens: EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES.includes(ctxNum)
+        ? ctxNum
+        : DEFAULT_EXTERNAL_AGENT.localContextTokens,
+      localStripThinking: typeof src.localStripThinking === 'boolean'
+        ? src.localStripThinking
+        : DEFAULT_EXTERNAL_AGENT.localStripThinking,
     };
   };
   const isOverride = model => model === null || (model !== 'auto' && isSubagentModelValue(model));
@@ -105,8 +205,9 @@
   const fanoutRadios = () => [...document.querySelectorAll('input[name="maxFanout"]')];
   const orchModeButtons = () => [...document.querySelectorAll('#orchestrator-mode button[data-orch-mode]')];
   const extEnabledRadios = () => [...document.querySelectorAll('input[name="externalAgentEnabled"]')];
-  const extCliRadios = () => [...document.querySelectorAll('input[name="externalAgentCli"]')];
   const extScopeRadios = () => [...document.querySelectorAll('input[name="externalAgentScope"]')];
+  const extCliPanels = () => [...document.querySelectorAll('#external-agent-context-panel [data-cli-panel]')];
+  const extLocalPresetButtons = () => [...document.querySelectorAll('#external-agent-local-presets button[data-local-preset]')];
   const roiScopeButtons = () => [...document.querySelectorAll('#roi-scope button[data-roi-scope]')];
   const presetTargetButtons = () => [...document.querySelectorAll('#experimental-preset-target button[data-preset-target]')];
   const thumbRafs = new WeakMap();
@@ -172,8 +273,128 @@
     syncSegmentedThumb($('task-tier'));
     syncSegmentedThumb($('max-fanout'));
     syncSegmentedThumb($('external-agent-enabled'));
-    syncSegmentedThumb($('external-agent-cli'));
     syncSegmentedThumb($('external-agent-scope'));
+  }
+
+  const THEME_VAR_KEY_RE = /^--[a-zA-Z0-9_-]+$/;
+  const THEME_UNSAFE_VAL_RE = /[{};<>]/;
+  const COLOR_NUM_PATTERN = '[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?%?';
+  const RGB_COLOR_RE = new RegExp(
+    `^rgba?\\(\\s*(${COLOR_NUM_PATTERN})\\s*[,\\s]\\s*(${COLOR_NUM_PATTERN})\\s*[,\\s]\\s*(${COLOR_NUM_PATTERN})(?:\\s*[,/]\\s*(${COLOR_NUM_PATTERN}))?\\s*\\)$`,
+    'i',
+  );
+  const SRGB_COLOR_RE = new RegExp(
+    `^color\\(\\s*srgb\\s+(${COLOR_NUM_PATTERN})\\s+(${COLOR_NUM_PATTERN})\\s+(${COLOR_NUM_PATTERN})(?:\\s*/\\s*(${COLOR_NUM_PATTERN}))?\\s*\\)$`,
+    'i',
+  );
+
+  function parseColorChannel(raw, max) {
+    if (typeof raw !== 'string') return NaN;
+    const num = Number.parseFloat(raw);
+    if (!Number.isFinite(num)) return NaN;
+    const normalized = raw.endsWith('%') ? num / 100 : num / max;
+    return Math.min(1, Math.max(0, normalized));
+  }
+
+  function parseComputedRgb(color) {
+    if (typeof color !== 'string') return null;
+    const trimmed = color.trim();
+    if (!trimmed) return null;
+    let match = RGB_COLOR_RE.exec(trimmed);
+    let max = 255;
+    if (!match) {
+      match = SRGB_COLOR_RE.exec(trimmed);
+      max = 1;
+    }
+    if (!match) return null;
+    if (match[4] !== undefined) {
+      const alpha = parseColorChannel(match[4], 1);
+      if (!Number.isFinite(alpha) || alpha <= 0) return null;
+    }
+    const r = parseColorChannel(match[1], max);
+    const g = parseColorChannel(match[2], max);
+    const b = parseColorChannel(match[3], max);
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+    return [r, g, b];
+  }
+
+  function initHostThemeSync() {
+    const root = document.documentElement;
+    if (!root) return;
+
+    if (typeof window.addEventListener === 'function' && !window.__batonThemeBound) {
+      window.__batonThemeBound = true;
+      window.addEventListener('message', (event) => {
+        if (event.data?.type !== 'theme-change') return;
+        if (event.source && event.source !== window.parent && event.source !== window) return;
+        const vars = event.data?.payload?.cssVariables;
+        if (!vars || typeof vars !== 'object') return;
+        const style = root.style;
+        if (!style) return;
+        for (const [key, value] of Object.entries(vars)) {
+          if (!THEME_VAR_KEY_RE.test(key) || typeof value !== 'string') continue;
+          const trimmed = value.trim();
+          if (!trimmed || trimmed.length > 512 || THEME_UNSAFE_VAL_RE.test(trimmed)) continue;
+          style.setProperty(key, trimmed);
+        }
+      });
+    }
+
+    const darkSchemeQuery = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+
+    function syncScheme() {
+      const hasHostBg = Boolean(root.style.getPropertyValue('--background').trim());
+      let theme = null;
+      if (hasHostBg) {
+        const rgb = parseComputedRgb(window.getComputedStyle(root).backgroundColor);
+        if (rgb) {
+          const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+          theme = lum < 0.5 ? 'dark' : 'light';
+        }
+      }
+      if (!theme) {
+        theme = darkSchemeQuery?.matches ? 'dark' : 'light';
+      }
+      if (root.dataset.theme !== theme) {
+        root.dataset.theme = theme;
+      }
+    }
+
+    let themeThumbRaf = 0;
+    function scheduleThumbSync() {
+      if (themeThumbRaf) cancelAnimationFrame(themeThumbRaf);
+      themeThumbRaf = requestAnimationFrame(() => {
+        themeThumbRaf = 0;
+        syncAllThumbs();
+      });
+    }
+
+    syncScheme();
+
+    if (typeof MutationObserver === 'function') {
+      const styleObserver = new MutationObserver(() => {
+        syncScheme();
+        scheduleThumbSync();
+      });
+      styleObserver.observe(root, { attributes: true, attributeFilter: ['style'] });
+    }
+
+    if (darkSchemeQuery) {
+      const handleSchemeChange = () => {
+        if (!root.style.getPropertyValue('--background').trim()) {
+          syncScheme();
+        }
+      };
+      if (typeof darkSchemeQuery.addEventListener === 'function') {
+        darkSchemeQuery.addEventListener('change', handleSchemeChange);
+      } else if (typeof darkSchemeQuery.addListener === 'function') {
+        darkSchemeQuery.addListener(handleSchemeChange);
+      }
+    }
+
+    document.fonts?.ready?.then(() => scheduleThumbSync()).catch(() => {});
   }
 
   function valid(flag) {
@@ -288,23 +509,30 @@
     return `${trimmed.slice(0, keepStart)}…${trimmed.slice(-keepEnd)}`;
   }
 
+  const isExternalAgentDirty = () => {
+    if (!state || !draft) return false;
+    const ext = state.externalAgent || DEFAULT_EXTERNAL_AGENT;
+    const draftExt = draft.externalAgent || DEFAULT_EXTERNAL_AGENT;
+    return EXTERNAL_AGENT_KEYS.some(key => draftExt[key] !== ext[key]);
+  };
   const dirtyCount = () => {
     if (!state || !draft) return 0;
     const ext = state.externalAgent || DEFAULT_EXTERNAL_AGENT;
     const draftExt = draft.externalAgent || DEFAULT_EXTERNAL_AGENT;
+    let extChanges = 0;
+    for (const key of EXTERNAL_AGENT_KEYS) {
+      if (draftExt[key] !== ext[key]) extChanges += 1;
+    }
     return Number(draft.researchModel !== state.subagentRouting.researchModel)
       + Number(draft.workerModel !== state.subagentRouting.workerModel)
       + Number(draft.taskTier !== state.settings.taskTier)
       + Number(draft.maxFanout !== state.maxFanout)
       + Number(draft.orchestratorMode !== state.orchestratorMode)
-      + Number(draftExt.enabled !== ext.enabled)
-      + Number(draftExt.cli !== ext.cli)
-      + Number(draftExt.scope !== ext.scope)
-      + Number(draftExt.allowBypass !== ext.allowBypass)
-      + Number(draftExt.claudeModel !== ext.claudeModel)
-      + Number(draftExt.codebuddyModel !== ext.codebuddyModel);
+      + extChanges;
   };
   const hasSlugError = () => slugErrors.research || slugErrors.worker;
+  const hasExtFieldError = () => Object.values(extFieldErrors).some(Boolean);
+  const hasFormError = () => hasSlugError() || hasExtFieldError();
   const isDirty = () => dirtyCount() > 0;
   const editable = () => !!state && !busy && release?.status !== 'updated';
 
@@ -787,6 +1015,18 @@
     return t('update.unsupportedFallback');
   }
 
+  function syncExternalInputsFromDraft() {
+    const ext = draft?.externalAgent || state?.externalAgent || DEFAULT_EXTERNAL_AGENT;
+    for (const [field, inputId] of EXTERNAL_AGENT_MODEL_INPUTS) {
+      const el = $(inputId);
+      if (el) el.value = ext[field] ?? '';
+    }
+    for (const [field, inputId] of EXTERNAL_AGENT_BASE_URL_INPUTS) {
+      const el = $(inputId);
+      if (el) el.value = ext[field] ?? '';
+    }
+  }
+
   function renderExternalAgent() {
     const canEdit = editable();
     const ext = draft?.externalAgent || state?.externalAgent || DEFAULT_EXTERNAL_AGENT;
@@ -798,28 +1038,110 @@
       radio.disabled = !canEdit;
       radio.checked = !!draft && radio.value === String(ext.enabled);
     }
-    for (const radio of extCliRadios()) {
-      radio.disabled = !canEdit || subDisabled;
-      radio.checked = !!draft && radio.value === ext.cli;
+    const cliSelect = $('external-agent-cli');
+    if (cliSelect) {
+      cliSelect.disabled = !canEdit || subDisabled;
+      if (cliSelect.value !== ext.cli) cliSelect.value = ext.cli;
     }
     for (const radio of extScopeRadios()) {
       radio.disabled = !canEdit || subDisabled;
       radio.checked = !!draft && radio.value === ext.scope;
     }
+
+    for (const panel of extCliPanels()) {
+      panel.hidden = panel.dataset.cliPanel !== ext.cli;
+    }
+
+    const allowBypassRow = $('external-agent-allow-bypass-row');
+    if (allowBypassRow) allowBypassRow.hidden = ext.cli === 'local';
     const allowBypassEl = $('external-agent-allow-bypass');
     if (allowBypassEl) {
       allowBypassEl.disabled = !canEdit || subDisabled;
       allowBypassEl.checked = Boolean(ext.allowBypass);
     }
-    const claudeModelEl = $('external-agent-claude-model');
-    if (claudeModelEl) {
-      claudeModelEl.disabled = !canEdit || subDisabled;
-      if (claudeModelEl.value !== ext.claudeModel) claudeModelEl.value = ext.claudeModel;
+
+    const presetsMap = (state?.externalAgentLocalPresets && typeof state.externalAgentLocalPresets === 'object')
+      ? state.externalAgentLocalPresets
+      : EXTERNAL_AGENT_LOCAL_PRESETS;
+    const comparableLocalUrl = normalizeComparableBaseUrl(ext.localBaseUrl);
+    for (const btn of extLocalPresetButtons()) {
+      const presetKey = btn.dataset.localPreset;
+      const presetUrl = text(presetsMap?.[presetKey]) ? presetsMap[presetKey].trim() : (btn.dataset.localUrl || '');
+      if (presetUrl && btn.dataset.localUrl !== presetUrl) btn.dataset.localUrl = presetUrl;
+      btn.disabled = !canEdit || subDisabled;
+      btn.setAttribute('aria-pressed', String(Boolean(comparableLocalUrl && comparableLocalUrl === normalizeComparableBaseUrl(presetUrl))));
     }
-    const codebuddyModelEl = $('external-agent-codebuddy-model');
-    if (codebuddyModelEl) {
-      codebuddyModelEl.disabled = !canEdit || subDisabled;
-      if (codebuddyModelEl.value !== ext.codebuddyModel) codebuddyModelEl.value = ext.codebuddyModel;
+
+    const agents = state?.externalAgentAvailability?.agents;
+    const localInfo = agents?.local;
+    const detectedLocalModel = text(localInfo?.detectedModel) ? localInfo.detectedModel.trim() : '';
+
+    for (const [field, inputId, errorId] of EXTERNAL_AGENT_MODEL_INPUTS) {
+      const el = $(inputId);
+      const hasErr = Boolean(extFieldErrors[field]);
+      if (el) {
+        el.disabled = !canEdit || subDisabled;
+        el.setAttribute('aria-invalid', String(hasErr));
+        if (document.activeElement !== el && !hasErr) {
+          const expected = ext[field] ?? '';
+          if (el.value !== expected) el.value = expected;
+        }
+        if (field === 'localModel') {
+          el.setAttribute('placeholder', detectedLocalModel
+            ? t('externalAgent.localModelAutoPlaceholder', { model: detectedLocalModel })
+            : t('externalAgent.localModelPlaceholder'));
+        }
+      }
+      const errEl = $(errorId);
+      if (errEl) {
+        errEl.hidden = !hasErr;
+        if (hasErr) write(errorId, t('externalAgent.invalidModel'));
+      }
+    }
+
+    for (const [field, inputId, errorId] of EXTERNAL_AGENT_BASE_URL_INPUTS) {
+      const el = $(inputId);
+      const hasErr = Boolean(extFieldErrors[field]);
+      if (el) {
+        el.disabled = !canEdit || subDisabled;
+        el.setAttribute('aria-invalid', String(hasErr));
+        if (document.activeElement !== el && !hasErr) {
+          const expected = ext[field] ?? '';
+          if (el.value !== expected) el.value = expected;
+        }
+      }
+      const errEl = $(errorId);
+      if (errEl) {
+        errEl.hidden = !hasErr;
+        if (hasErr) write(errorId, t('externalAgent.invalidBaseUrl'));
+      }
+    }
+
+    const localConcEl = $('external-agent-local-concurrency');
+    if (localConcEl) {
+      localConcEl.disabled = !canEdit || subDisabled;
+      const concStr = String(ext.localMaxConcurrency ?? DEFAULT_EXTERNAL_AGENT.localMaxConcurrency);
+      if (localConcEl.value !== concStr) localConcEl.value = concStr;
+    }
+    const localCtxEl = $('external-agent-local-context');
+    if (localCtxEl) {
+      localCtxEl.disabled = !canEdit || subDisabled;
+      const ctxStr = String(ext.localContextTokens ?? DEFAULT_EXTERNAL_AGENT.localContextTokens);
+      if (localCtxEl.value !== ctxStr) localCtxEl.value = ctxStr;
+    }
+    const localStripEl = $('external-agent-local-strip-thinking');
+    if (localStripEl) {
+      localStripEl.disabled = !canEdit || subDisabled;
+      localStripEl.checked = Boolean(ext.localStripThinking);
+    }
+
+    const remoteWarnEl = $('external-agent-local-remote-warn');
+    if (remoteWarnEl) {
+      const showRemoteWarn = ext.cli === 'local'
+        && text(ext.localBaseUrl)
+        && isValidExternalBaseUrl(ext.localBaseUrl)
+        && !isLoopbackBaseUrl(ext.localBaseUrl);
+      remoteWarnEl.hidden = !showRemoteWarn;
     }
 
     const refreshBtn = $('refresh-external-agents');
@@ -830,12 +1152,35 @@
 
     const badge = $('external-agent-status-badge');
     if (badge) {
-      const agents = state?.externalAgentAvailability?.agents;
       const info = agents?.[ext.cli];
       if (!info) {
         badge.dataset.available = 'unknown';
         badge.textContent = t('externalAgent.status.pending');
         badge.removeAttribute('title');
+      } else if (ext.cli === 'local') {
+        if (info.available) {
+          badge.dataset.available = 'true';
+          const modelLabel = text(info.detectedModel)
+            ? info.detectedModel.trim()
+            : (text(info.version) && info.version.trim() !== 'ready' ? info.version.trim() : '');
+          const ctxTokens = Number(info.contextLength) || 0;
+          const ctxK = ctxTokens >= 1024 ? Math.round(ctxTokens / 1024) : 0;
+          if (modelLabel && ctxK > 0) {
+            badge.textContent = t('externalAgent.status.localOnlineWithCtx', { model: modelLabel, ctxK });
+          } else if (modelLabel) {
+            badge.textContent = t('externalAgent.status.localOnline', { model: modelLabel });
+          } else {
+            badge.textContent = t('externalAgent.status.localOnlineSimple');
+          }
+          const tip = text(info.baseUrl) ? info.baseUrl.trim() : (text(info.path) ? info.path.trim() : '');
+          if (tip) badge.setAttribute('title', tip);
+          else badge.removeAttribute('title');
+        } else {
+          badge.dataset.available = 'false';
+          badge.textContent = t('externalAgent.status.localOffline');
+          if (text(info.error)) badge.setAttribute('title', info.error.trim());
+          else badge.removeAttribute('title');
+        }
       } else if (info.available) {
         badge.dataset.available = 'true';
         badge.textContent = text(info.version)
@@ -859,7 +1204,7 @@
       write('external-agent-desc', t('externalAgent.desc.on', {
         scope: t(`externalAgent.scope.${ext.scope}`),
         cli: t(`externalAgent.cli.${ext.cli}`),
-        bypass: ext.allowBypass ? t('externalAgent.desc.bypassSuffix') : '',
+        bypass: (ext.allowBypass && ext.cli !== 'local') ? t('externalAgent.desc.bypassSuffix') : '',
       }));
     }
   }
@@ -928,8 +1273,8 @@
       && draft?.maxFanout === 'auto'
       && !hasSlugError()
     );
-    $('discard').disabled = !canEdit || (!dirty && !hasSlugError());
-    $('save').disabled = !canEdit || !dirty || hasSlugError();
+    $('discard').disabled = !canEdit || (!dirty && !hasFormError());
+    $('save').disabled = !canEdit || !dirty || hasFormError();
     $('save-label').textContent = t(busy === 'save' ? 'action.saving' : 'action.save');
 
     const saveBarVisible = !!state && (dirty || busy === 'save');
@@ -1056,6 +1401,18 @@
         orchestratorModeEnvOverride: text(data.orchestratorModeEnvOverride) ? data.orchestratorModeEnvOverride : null,
         orchestrator: data.orchestrator || null,
         externalAgent: normalizeExternalAgent(data.externalAgent),
+        externalAgentLocalPresets: (data.externalAgentLocalPresets && typeof data.externalAgentLocalPresets === 'object')
+          ? data.externalAgentLocalPresets
+          : EXTERNAL_AGENT_LOCAL_PRESETS,
+        externalAgentLocalConcurrencyChoices: Array.isArray(data.externalAgentLocalConcurrencyChoices)
+          ? data.externalAgentLocalConcurrencyChoices
+          : EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES,
+        externalAgentLocalContextChoices: Array.isArray(data.externalAgentLocalContextChoices)
+          ? data.externalAgentLocalContextChoices
+          : EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES,
+        externalAgentBaseUrlClis: Array.isArray(data.externalAgentBaseUrlClis)
+          ? data.externalAgentBaseUrlClis
+          : EXTERNAL_AGENT_BASE_URL_CLIS,
         externalAgentAvailability: data.externalAgentAvailability || null,
         routeFallback: data.routeFallback || null,
         bypassTurn: data.bypassTurn || null,
@@ -1076,7 +1433,9 @@
         worker: isModel(draft.workerModel) ? draft.workerModel : 'auto',
       };
       slugErrors = { research: false, worker: false };
+      extFieldErrors = {};
       syncSlugInputsFromDraft();
+      syncExternalInputsFromDraft();
       const expDetails = $('experimental-model-details');
       if (expDetails && (isCustomSlug(draft.researchModel) || isCustomSlug(draft.workerModel))) {
         expDetails.open = true;
@@ -1247,15 +1606,69 @@
     settingsStatus = null;
     render();
   });
-  $('external-agent-claude-model')?.addEventListener('input', e => {
+  for (const [field, inputId] of EXTERNAL_AGENT_MODEL_INPUTS) {
+    $(inputId)?.addEventListener('input', e => {
+      if (!editable()) return;
+      const trimmed = String(e.target?.value || '').trim();
+      const validModel = trimmed === '' || EXTERNAL_AGENT_MODEL_RE.test(trimmed);
+      extFieldErrors[field] = !validModel;
+      if (validModel) {
+        draft = { ...draft, externalAgent: { ...draft.externalAgent, [field]: trimmed } };
+      }
+      settingsStatus = null;
+      render();
+    });
+  }
+  for (const [field, inputId] of EXTERNAL_AGENT_BASE_URL_INPUTS) {
+    $(inputId)?.addEventListener('input', e => {
+      if (!editable()) return;
+      const raw = String(e.target?.value || '');
+      const trimmed = raw.trim();
+      const validUrl = isValidExternalBaseUrl(raw);
+      extFieldErrors[field] = !validUrl;
+      if (validUrl) {
+        const nextVal = field === 'localBaseUrl' && trimmed === ''
+          ? DEFAULT_EXTERNAL_AGENT.localBaseUrl
+          : trimmed;
+        draft = { ...draft, externalAgent: { ...draft.externalAgent, [field]: nextVal } };
+      }
+      settingsStatus = null;
+      render();
+    });
+  }
+  $('external-agent-local-presets')?.addEventListener('click', e => {
+    const btn = e.target?.closest?.('button[data-local-preset]');
+    if (!btn || !editable() || !draft?.externalAgent?.enabled) return;
+    const presetKey = btn.dataset.localPreset;
+    const presetsMap = state?.externalAgentLocalPresets || EXTERNAL_AGENT_LOCAL_PRESETS;
+    const presetUrl = text(presetsMap?.[presetKey]) ? presetsMap[presetKey].trim() : (btn.dataset.localUrl || '');
+    if (!presetUrl) return;
+    extFieldErrors.localBaseUrl = false;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, localBaseUrl: presetUrl } };
+    const inputEl = $('external-agent-local-base-url');
+    if (inputEl) inputEl.value = presetUrl;
+    settingsStatus = { key: 'externalAgent.localPresetApplied', tone: '' };
+    render();
+  });
+  $('external-agent-local-concurrency')?.addEventListener('change', e => {
     if (!editable()) return;
-    draft = { ...draft, externalAgent: { ...draft.externalAgent, claudeModel: String(e.target?.value || '').trim() } };
+    const parsed = Number.parseInt(String(e.target?.value || ''), 10);
+    if (!EXTERNAL_AGENT_LOCAL_CONCURRENCY_CHOICES.includes(parsed)) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, localMaxConcurrency: parsed } };
     settingsStatus = null;
     render();
   });
-  $('external-agent-codebuddy-model')?.addEventListener('input', e => {
+  $('external-agent-local-context')?.addEventListener('change', e => {
     if (!editable()) return;
-    draft = { ...draft, externalAgent: { ...draft.externalAgent, codebuddyModel: String(e.target?.value || '').trim() } };
+    const parsed = Number.parseInt(String(e.target?.value || ''), 10);
+    if (!EXTERNAL_AGENT_LOCAL_CONTEXT_CHOICES.includes(parsed)) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, localContextTokens: parsed } };
+    settingsStatus = null;
+    render();
+  });
+  $('external-agent-local-strip-thinking')?.addEventListener('change', e => {
+    if (!editable()) return;
+    draft = { ...draft, externalAgent: { ...draft.externalAgent, localStripThinking: Boolean(e.target?.checked) } };
     settingsStatus = null;
     render();
   });
@@ -1265,7 +1678,12 @@
     settingsStatus = null;
     render();
     try {
-      const res = await request('/api/refresh-external-agents', { csrfToken: state.csrfToken });
+      const refreshBody = { csrfToken: state.csrfToken };
+      const candidateLocalUrl = draft?.externalAgent?.localBaseUrl;
+      if (!extFieldErrors.localBaseUrl && text(candidateLocalUrl) && isValidExternalBaseUrl(candidateLocalUrl)) {
+        refreshBody.localBaseUrl = candidateLocalUrl.trim();
+      }
+      const res = await request('/api/refresh-external-agents', refreshBody);
       if (res.externalAgentAvailability) {
         state.externalAgentAvailability = res.externalAgentAvailability;
       }
@@ -1317,13 +1735,15 @@
       worker: isModel(draft.workerModel) ? draft.workerModel : 'auto',
     };
     slugErrors = { research: false, worker: false };
+    extFieldErrors = {};
     syncSlugInputsFromDraft();
+    syncExternalInputsFromDraft();
     settingsStatus = { key: 'feedback.discarded', tone: '' };
     render();
     $('research-model')?.focus();
   });
   $('save').addEventListener('click', async () => {
-    if (!editable() || !isDirty() || hasSlugError()) return;
+    if (!editable() || !isDirty() || hasFormError()) return;
     busy = 'save';
     settingsStatus = { key: 'feedback.saving', tone: 'busy' };
     render();
@@ -1342,17 +1762,8 @@
       if (draft.orchestratorMode !== state.orchestratorMode) {
         payload.orchestratorMode = draft.orchestratorMode;
       }
-      const ext = state.externalAgent || DEFAULT_EXTERNAL_AGENT;
-      const draftExt = draft.externalAgent || DEFAULT_EXTERNAL_AGENT;
-      if (
-        draftExt.enabled !== ext.enabled
-        || draftExt.cli !== ext.cli
-        || draftExt.scope !== ext.scope
-        || draftExt.allowBypass !== ext.allowBypass
-        || draftExt.claudeModel !== ext.claudeModel
-        || draftExt.codebuddyModel !== ext.codebuddyModel
-      ) {
-        payload.externalAgent = { ...draftExt };
+      if (isExternalAgentDirty()) {
+        payload.externalAgent = { ...draft.externalAgent };
       }
       const resData = await request('/api/settings', payload);
       const config = readSettings(resData);
@@ -1380,7 +1791,9 @@
         worker: isModel(draft.workerModel) ? draft.workerModel : 'auto',
       };
       slugErrors = { research: false, worker: false };
+      extFieldErrors = {};
       syncSlugInputsFromDraft();
+      syncExternalInputsFromDraft();
       settingsStatus = { key: standalone ? 'feedback.savedPreview' : 'feedback.saved', tone: 'ok' };
     } catch (err) {
       settingsStatus = { key: 'feedback.saveFailed', error: toErrorInfo(err), tone: 'error' };
@@ -1482,16 +1895,16 @@
   });
   $('copy-path').addEventListener('click', () => { void copyInstallPath(); });
 
+  initHostThemeSync();
+
   window.addEventListener('resize', syncAllThumbs);
   if (typeof ResizeObserver === 'function') {
     const segObserver = new ResizeObserver(() => syncAllThumbs());
     if ($('task-tier')) segObserver.observe($('task-tier'));
     if ($('max-fanout')) segObserver.observe($('max-fanout'));
     if ($('external-agent-enabled')) segObserver.observe($('external-agent-enabled'));
-    if ($('external-agent-cli')) segObserver.observe($('external-agent-cli'));
     if ($('external-agent-scope')) segObserver.observe($('external-agent-scope'));
   }
-  document.fonts?.ready?.then(() => syncAllThumbs()).catch(() => {});
 
   applyLanguage(lang);
   void load();

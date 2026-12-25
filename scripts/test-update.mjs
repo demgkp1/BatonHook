@@ -564,7 +564,8 @@ try {
     assert(!codexEntries.includes('scripts/check-update-worker.mjs'), 'Codex runtime must not contain scripts/check-update-worker.mjs');
     assert(!codexEntries.includes('scripts/update.mjs'), 'Codex runtime must not contain scripts/update.mjs');
     assert.equal(codexEntries.length, 19, 'Codex runtime entries count must remain 19');
-    assert.equal(agyEntries.length, 27, 'Antigravity runtime entries count must remain 27');
+    assert(agyEntries.includes('scripts/local-agent.mjs'), 'Antigravity runtime must contain scripts/local-agent.mjs');
+    assert.equal(agyEntries.length, 28, 'Antigravity runtime entries count must remain 28');
   });
 
   // --------------------------------------------------------------------------

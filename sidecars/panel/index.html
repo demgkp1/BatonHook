@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title data-i18n="page.title">BatonHook</title>
+  <script src="/preload.js"></script>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -20,29 +21,11 @@
   <div class="page">
     <main class="shell">
       <header class="masthead">
-        <!-- BatonHook vector mark (Solution 3A). -->
-        <svg class="brand-mark" viewBox="0 0 256 256" aria-hidden="true" focusable="false">
-          <defs>
-            <radialGradient id="bh-bg" cx="50%" cy="46%" r="60%">
-              <stop offset="0%" stop-color="#1E1D1A"/>
-              <stop offset="100%" stop-color="#151513"/>
-            </radialGradient>
-            <linearGradient id="bh-rim" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stop-color="#F5ECD8"/>
-              <stop offset="55%" stop-color="#F0D9AC"/>
-              <stop offset="100%" stop-color="#F6C86E"/>
-            </linearGradient>
-            <linearGradient id="bh-amber" x1="90" y1="80" x2="195" y2="160" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="#EFA92B"/>
-              <stop offset="55%" stop-color="#F4B948"/>
-              <stop offset="100%" stop-color="#F8CF76"/>
-            </linearGradient>
-          </defs>
-          <rect x="6" y="6" width="244" height="244" rx="49" fill="url(#bh-bg)" stroke="url(#bh-rim)" stroke-width="1.8"/>
-          <path d="M72.03 52.32L74.39 52.32L86.41 73.13L86.41 182.48L74.39 203.29L72.03 203.29Z" fill="#F5ECD8"/>
-          <path d="M86.81 52.32L140.41 52.32A16.16 16.16 0 0 1 154.41 60.4L168.06 84.05A16.16 16.16 0 0 1 168.06 100.21L159.19 115.58A16.16 16.16 0 0 1 145.19 123.66L101.2 123.66L101.2 111.84L145.19 111.84A4.34 4.34 0 0 0 148.95 109.67L157.82 94.3A4.34 4.34 0 0 0 157.82 89.96L144.17 66.31A4.34 4.34 0 0 0 140.41 64.14L93.64 64.14Z" fill="url(#bh-amber)"/>
-          <path d="M101.2 132.34L150.83 132.34A16.16 16.16 0 0 1 164.82 140.42L170.17 149.68A16.16 16.16 0 0 1 170.17 165.84L164.82 175.11A16.16 16.16 0 0 1 150.83 183.19L97.77 183.19L104.59 171.36L150.83 171.36A4.34 4.34 0 0 0 154.58 169.19L159.93 159.93A4.34 4.34 0 0 0 159.93 155.59L154.58 146.33A4.34 4.34 0 0 0 150.83 144.16L101.2 144.16Z" fill="url(#bh-amber)"/>
-          <path d="M163.8 124.06L177.45 124.06L191.9 149.09A17.34 17.34 0 0 1 191.9 166.43L175.18 195.41A16.56 16.56 0 0 1 160.84 203.68L86.41 203.68L93.24 191.86L160.84 191.86A4.73 4.73 0 0 0 164.94 189.49L181.66 160.52A5.52 5.52 0 0 0 181.66 155Z" fill="url(#bh-amber)"/>
+        <svg class="brand-mark" viewBox="62 42 140 172" aria-hidden="true" focusable="false">
+          <path class="brand-mark-stem" d="M72.03 52.32L74.39 52.32L86.41 73.13L86.41 182.48L74.39 203.29L72.03 203.29Z"/>
+          <path class="brand-mark-accent" d="M86.81 52.32L140.41 52.32A16.16 16.16 0 0 1 154.41 60.4L168.06 84.05A16.16 16.16 0 0 1 168.06 100.21L159.19 115.58A16.16 16.16 0 0 1 145.19 123.66L101.2 123.66L101.2 111.84L145.19 111.84A4.34 4.34 0 0 0 148.95 109.67L157.82 94.3A4.34 4.34 0 0 0 157.82 89.96L144.17 66.31A4.34 4.34 0 0 0 140.41 64.14L93.64 64.14Z"/>
+          <path class="brand-mark-accent" d="M101.2 132.34L150.83 132.34A16.16 16.16 0 0 1 164.82 140.42L170.17 149.68A16.16 16.16 0 0 1 170.17 165.84L164.82 175.11A16.16 16.16 0 0 1 150.83 183.19L97.77 183.19L104.59 171.36L150.83 171.36A4.34 4.34 0 0 0 154.58 169.19L159.93 159.93A4.34 4.34 0 0 0 159.93 155.59L154.58 146.33A4.34 4.34 0 0 0 150.83 144.16L101.2 144.16Z"/>
+          <path class="brand-mark-accent" d="M163.8 124.06L177.45 124.06L191.9 149.09A17.34 17.34 0 0 1 191.9 166.43L175.18 195.41A16.56 16.56 0 0 1 160.84 203.68L86.41 203.68L93.24 191.86L160.84 191.86A4.73 4.73 0 0 0 164.94 189.49L181.66 160.52A5.52 5.52 0 0 0 181.66 155Z"/>
         </svg>
         <div class="identity"><h1>BatonHook</h1></div>
         <div class="masthead-meta">
@@ -228,13 +211,17 @@
 
               <div class="agent-subcontrols is-disabled" id="external-agent-subcontrols">
                 <div class="agent-row">
-                  <span class="agent-sublabel" id="external-agent-cli-label" data-i18n="externalAgent.cliLabel">目标 CLI</span>
+                  <label class="agent-sublabel" id="external-agent-cli-label" for="external-agent-cli" data-i18n="externalAgent.cliLabel">目标后端</label>
                   <div class="agent-cli-group">
-                    <div class="segmented" id="external-agent-cli" role="radiogroup" aria-labelledby="external-agent-cli-label">
-                      <span class="seg-thumb" aria-hidden="true"></span>
-                      <label class="seg-option"><input type="radio" name="externalAgentCli" value="claude" disabled><span class="seg-face" data-i18n="externalAgent.cli.claude">Claude Code</span></label>
-                      <label class="seg-option"><input type="radio" name="externalAgentCli" value="codebuddy" disabled><span class="seg-face" data-i18n="externalAgent.cli.codebuddy">CodeBuddy</span></label>
-                    </div>
+                    <select class="select-input agent-cli-select" id="external-agent-cli" name="externalAgentCli" aria-labelledby="external-agent-cli-label" disabled>
+                      <option value="local" data-i18n="externalAgent.cli.local">Local (OpenAI API)</option>
+                      <option value="claude" data-i18n="externalAgent.cli.claude">Claude Code</option>
+                      <option value="codebuddy" data-i18n="externalAgent.cli.codebuddy">CodeBuddy</option>
+                      <option value="codex" data-i18n="externalAgent.cli.codex">Codex CLI</option>
+                      <option value="gemini" data-i18n="externalAgent.cli.gemini">Gemini CLI</option>
+                      <option value="qwen" data-i18n="externalAgent.cli.qwen">Qwen Code</option>
+                      <option value="opencode" data-i18n="externalAgent.cli.opencode">OpenCode</option>
+                    </select>
                     <div class="agent-status-row">
                       <span class="agent-badge" id="external-agent-status-badge" data-available="unknown" data-i18n="externalAgent.status.pending">检测中</span>
                       <button class="button quiet small" type="button" id="refresh-external-agents" disabled><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg><span id="refresh-external-agents-label" data-i18n="externalAgent.refresh">重新检测</span></button>
@@ -252,28 +239,121 @@
                   </div>
                 </div>
 
-                <p class="guard-note agent-permission-note" data-i18n="externalAgent.permissionNote">启用后仅生成派单契约并交由本地 CLI 执行，面板本身不会调用外部 CLI。</p>
-                <label class="agent-check" for="external-agent-allow-bypass">
+                <div class="agent-context-panel" id="external-agent-context-panel">
+                  <div class="agent-local-panel" data-cli-panel="local" hidden>
+                    <div class="preset-row" id="external-agent-local-presets" role="group" aria-label="本地端点预设" data-i18n-aria-label="externalAgent.localPresetsLabel">
+                      <span class="preset-row-label" data-i18n="externalAgent.localPresetsLabel">快捷预设</span>
+                      <button type="button" class="preset-chip" data-local-preset="ollama" data-local-url="http://127.0.0.1:11434" aria-pressed="false" data-i18n="externalAgent.localPreset.ollama" disabled>Ollama (:11434)</button>
+                      <button type="button" class="preset-chip" data-local-preset="strata" data-local-url="http://127.0.0.1:8080" aria-pressed="false" data-i18n="externalAgent.localPreset.strata" disabled>Strata / llama.cpp (:8080)</button>
+                      <button type="button" class="preset-chip" data-local-preset="vllm" data-local-url="http://127.0.0.1:8000" aria-pressed="false" data-i18n="externalAgent.localPreset.vllm" disabled>vLLM (:8000)</button>
+                      <button type="button" class="preset-chip" data-local-preset="lmstudio" data-local-url="http://127.0.0.1:1234" aria-pressed="false" data-i18n="externalAgent.localPreset.lmstudio" disabled>LM Studio (:1234)</button>
+                    </div>
+                    <div class="agent-field-grid">
+                      <label class="agent-model-field" for="external-agent-local-base-url">
+                        <span data-i18n="externalAgent.localBaseUrlLabel">Base URL</span>
+                        <input type="text" class="agent-model-input" id="external-agent-local-base-url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8080" data-i18n-placeholder="externalAgent.localBaseUrlPlaceholder" disabled>
+                        <span class="field-error" id="external-agent-local-base-url-error" hidden></span>
+                      </label>
+                      <label class="agent-model-field" for="external-agent-local-model">
+                        <span data-i18n="externalAgent.localModelLabel">Model</span>
+                        <input type="text" class="agent-model-input" id="external-agent-local-model" autocomplete="off" spellcheck="false" placeholder="留空自动使用探测到的模型" data-i18n-placeholder="externalAgent.localModelPlaceholder" disabled>
+                        <span class="field-error" id="external-agent-local-model-error" hidden></span>
+                      </label>
+                      <label class="agent-model-field" for="external-agent-local-concurrency">
+                        <span data-i18n="externalAgent.localConcurrencyLabel">VRAM 并发上限</span>
+                        <select class="select-input agent-compact-select" id="external-agent-local-concurrency" disabled>
+                          <option value="1" data-i18n="externalAgent.localConcurrency.1">1（单卡推荐）</option>
+                          <option value="2">2</option>
+                          <option value="4">4</option>
+                        </select>
+                      </label>
+                      <label class="agent-model-field" for="external-agent-local-context">
+                        <span data-i18n="externalAgent.localContextLabel">上下文裁剪预算</span>
+                        <select class="select-input agent-compact-select" id="external-agent-local-context" disabled>
+                          <option value="16384">16K</option>
+                          <option value="32768">32K</option>
+                          <option value="65536">64K</option>
+                          <option value="131072">128K</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label class="agent-check" for="external-agent-local-strip-thinking">
+                      <input type="checkbox" id="external-agent-local-strip-thinking" disabled>
+                      <span data-i18n="externalAgent.localStripThinking">剥离 &lt;think&gt; 思考块</span>
+                    </label>
+                    <p class="agent-local-warn" id="external-agent-local-remote-warn" data-i18n="externalAgent.localRemoteWarn" hidden>警告：当前 Base URL 不是本机回环地址，外派上下文将发送到远端端点，请确认信任该服务。</p>
+                    <p class="guard-note agent-local-note"><span data-i18n="externalAgent.localNotePrefix">提示：非本机地址会将代码片段发往远端服务；如需鉴权请通过环境变量 </span><code>BATON_LOCAL_API_KEY</code><span data-i18n="externalAgent.localNoteSuffix"> 配置，面板不保存密钥。</span></p>
+                  </div>
+
+                  <div class="agent-field-grid" data-cli-panel="claude">
+                    <label class="agent-model-field" for="external-agent-claude-model">
+                      <span data-i18n="externalAgent.claudeModelLabel">Claude 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-claude-model" autocomplete="off" spellcheck="false" placeholder="留空使用 CLI 默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-claude-model-error" hidden></span>
+                    </label>
+                    <label class="agent-model-field" for="external-agent-claude-base-url">
+                      <span data-i18n="externalAgent.baseUrlLabel">自定义 Base URL（可选）</span>
+                      <input type="text" class="agent-model-input" id="external-agent-claude-base-url" autocomplete="off" spellcheck="false" placeholder="留空使用默认端点" data-i18n-placeholder="externalAgent.baseUrlPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-claude-base-url-error" hidden></span>
+                    </label>
+                  </div>
+
+                  <div class="agent-field-grid single-col" data-cli-panel="codebuddy" hidden>
+                    <label class="agent-model-field" for="external-agent-codebuddy-model">
+                      <span data-i18n="externalAgent.codebuddyModelLabel">CodeBuddy 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-codebuddy-model" autocomplete="off" spellcheck="false" placeholder="留空使用 CLI 默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-codebuddy-model-error" hidden></span>
+                    </label>
+                  </div>
+
+                  <div class="agent-field-grid" data-cli-panel="codex" hidden>
+                    <label class="agent-model-field" for="external-agent-codex-model">
+                      <span data-i18n="externalAgent.codexModelLabel">Codex 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-codex-model" autocomplete="off" spellcheck="false" placeholder="留空使用 CLI 默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-codex-model-error" hidden></span>
+                    </label>
+                    <label class="agent-model-field" for="external-agent-codex-base-url">
+                      <span data-i18n="externalAgent.baseUrlLabel">自定义 Base URL（可选）</span>
+                      <input type="text" class="agent-model-input" id="external-agent-codex-base-url" autocomplete="off" spellcheck="false" placeholder="留空使用默认端点" data-i18n-placeholder="externalAgent.baseUrlPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-codex-base-url-error" hidden></span>
+                    </label>
+                  </div>
+
+                  <div class="agent-field-grid single-col" data-cli-panel="gemini" hidden>
+                    <label class="agent-model-field" for="external-agent-gemini-model">
+                      <span data-i18n="externalAgent.geminiModelLabel">Gemini 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-gemini-model" autocomplete="off" spellcheck="false" placeholder="留空使用 CLI 默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-gemini-model-error" hidden></span>
+                    </label>
+                  </div>
+
+                  <div class="agent-field-grid" data-cli-panel="qwen" hidden>
+                    <label class="agent-model-field" for="external-agent-qwen-model">
+                      <span data-i18n="externalAgent.qwenModelLabel">Qwen 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-qwen-model" autocomplete="off" spellcheck="false" placeholder="留空使用 CLI 默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-qwen-model-error" hidden></span>
+                    </label>
+                    <label class="agent-model-field" for="external-agent-qwen-base-url">
+                      <span data-i18n="externalAgent.baseUrlLabel">自定义 Base URL（可选）</span>
+                      <input type="text" class="agent-model-input" id="external-agent-qwen-base-url" autocomplete="off" spellcheck="false" placeholder="留空使用默认端点" data-i18n-placeholder="externalAgent.baseUrlPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-qwen-base-url-error" hidden></span>
+                    </label>
+                  </div>
+
+                  <div class="agent-field-grid single-col" data-cli-panel="opencode" hidden>
+                    <label class="agent-model-field" for="external-agent-opencode-model">
+                      <span data-i18n="externalAgent.opencodeModelLabel">OpenCode 模型</span>
+                      <input type="text" class="agent-model-input" id="external-agent-opencode-model" autocomplete="off" spellcheck="false" placeholder="留空使用 CLI 默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
+                      <span class="field-error" id="external-agent-opencode-model-error" hidden></span>
+                    </label>
+                  </div>
+                </div>
+
+                <label class="agent-check" id="external-agent-allow-bypass-row" for="external-agent-allow-bypass">
                   <input type="checkbox" id="external-agent-allow-bypass" disabled>
                   <span data-i18n="externalAgent.allowBypass">允许全自动放行（-y / --dangerously-skip-permissions）</span>
                 </label>
-
-                <details class="agent-models">
-                  <summary>
-                    <svg class="icon" aria-hidden="true"><use href="#i-chevron"/></svg>
-                    <span data-i18n="externalAgent.modelsSummary">可选模型覆盖</span>
-                  </summary>
-                  <div class="agent-model-grid">
-                    <label class="agent-model-field" for="external-agent-claude-model">
-                      <span data-i18n="externalAgent.claudeModelLabel">Claude 模型</span>
-                      <input type="text" class="agent-model-input" id="external-agent-claude-model" autocomplete="off" spellcheck="false" placeholder="默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
-                    </label>
-                    <label class="agent-model-field" for="external-agent-codebuddy-model">
-                      <span data-i18n="externalAgent.codebuddyModelLabel">CodeBuddy 模型</span>
-                      <input type="text" class="agent-model-input" id="external-agent-codebuddy-model" autocomplete="off" spellcheck="false" placeholder="默认" data-i18n-placeholder="externalAgent.modelPlaceholder" disabled>
-                    </label>
-                  </div>
-                </details>
+                <p class="guard-note agent-permission-note" data-i18n="externalAgent.permissionNote">启用后仅调整派单策略交由外部后端执行，面板本身不会直接调用外部服务或 CLI。</p>
               </div>
             </div>
           </div>
@@ -387,7 +467,6 @@
       </footer>
     </main>
   </div>
-  <script src="/preload.js"></script>
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>

@@ -431,6 +431,7 @@ test('external-agent.json settings persist strictly and fall back to defaults wh
   assert.deepEqual(readExternalAgentSetting(), DEFAULT_EXTERNAL_AGENT_SETTING);
   assert(!fs.existsSync(externalAgentFile));
   const saved = {
+    ...DEFAULT_EXTERNAL_AGENT_SETTING,
     enabled: true,
     cli: 'codebuddy',
     scope: 'self',
@@ -441,8 +442,45 @@ test('external-agent.json settings persist strictly and fall back to defaults wh
   assert.deepEqual(writeExternalAgentSetting(saved), saved);
   assert.deepEqual(JSON.parse(fs.readFileSync(externalAgentFile, 'utf8')), saved);
   assert.deepEqual(readExternalAgentSetting(), saved);
+
+  // Local backend persistence & URL normalization
+  const localSaved = writeExternalAgentSetting({
+    ...DEFAULT_EXTERNAL_AGENT_SETTING,
+    enabled: true,
+    cli: 'local',
+    scope: 'research',
+    localModel: 'qwen2.5-coder:32b',
+    localBaseUrl: 'http://127.0.0.1:11434/v1/',
+    localMaxConcurrency: 2,
+    localContextTokens: 65536,
+    localStripThinking: false,
+  });
+  assert.deepEqual(localSaved, {
+    ...DEFAULT_EXTERNAL_AGENT_SETTING,
+    enabled: true,
+    cli: 'local',
+    scope: 'research',
+    localModel: 'qwen2.5-coder:32b',
+    localBaseUrl: 'http://127.0.0.1:11434',
+    localMaxConcurrency: 2,
+    localContextTokens: 65536,
+    localStripThinking: false,
+  });
+  assert.deepEqual(readExternalAgentSetting(), localSaved);
+
   const original = fs.readFileSync(externalAgentFile, 'utf8');
-  for (const bad of [null, [], { enabled: 'yes' }, { cli: 'other' }, { scope: 'invalid' }, { extra: 1 }]) {
+  for (const bad of [
+    null,
+    [],
+    { enabled: 'yes' },
+    { cli: 'other' },
+    { scope: 'invalid' },
+    { localBaseUrl: 'ftp://127.0.0.1:8080' },
+    { localMaxConcurrency: 3 },
+    { localContextTokens: 4096 },
+    { localStripThinking: 'no' },
+    { extra: 1 },
+  ]) {
     assert.throws(() => writeExternalAgentSetting(bad), TypeError);
     assert.equal(fs.readFileSync(externalAgentFile, 'utf8'), original);
   }

@@ -24,6 +24,7 @@
       "scripts/check-update-worker.mjs",
       "scripts/update.mjs",
       "scripts/external-agent.mjs",
+      "scripts/local-agent.mjs",
       "sidecars/panel/sidecar.json",
       "sidecars/panel/main.mjs",
       "sidecars/panel/index.html",

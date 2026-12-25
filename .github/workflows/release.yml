@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (optional, e.g. v1.1.0)'
+        description: 'Release tag (optional, e.g. v1.1.1)'
         required: false
         default: ''
         type: string
@@ -63,6 +63,8 @@ jobs:
           node scripts/test-shell-and-build.mjs
           node scripts/test-post-tool-and-escalate.mjs
           node scripts/test-helium-routing.mjs
+          node scripts/test-external-agent.mjs
+          node scripts/test-local-agent.mjs
           node --test scripts/test-panel-settings.mjs scripts/test-panel-api.mjs
 
       - name: Package platform release archives
